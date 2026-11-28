@@ -474,10 +474,18 @@ const RUNTIME_STATE_READ_PATTERN =
  * Reads of every attribute, which can react to any attribute the fix adds.
  *
  * The markup of the element carries its attributes, so a read of it is a read
- * of the attribute the fix adds.
+ * of the attribute the fix adds. The markup of a container carries the
+ * attributes of the elements it holds, so a read of it is a read of them too.
+ * The text content of a container does not carry the attributes, so it is not
+ * a part of this family.
+ *
+ * The markup of a container is read through the member `innerHTML`, in every
+ * spelling the analyser can read: `body.innerHTML` and `body['innerHTML']`.
+ * The blanket refusal of `outerHTML` is an accepted risk (row 88) and keeps
+ * its own spelling.
  */
 const RUNTIME_GENERIC_STATE_READ_PATTERN =
-  /\bgetAttributeNames\s*\(|\bhasAttributes\s*\(|\.\s*attributes\b(?!\s*\.\s*getNamedItem\s*\()|\.\s*outerHTML\b/i;
+  /\bgetAttributeNames\s*\(|\bhasAttributes\s*\(|\.\s*attributes\b(?!\s*\.\s*getNamedItem\s*\()|\.\s*outerHTML\b|\.\s*innerHTML\b|\[\s*['"`]innerHTML['"`]\s*\]/i;
 
 /**
  * The string a concatenation of string literals evaluates to, or null.
@@ -685,50 +693,244 @@ const LITERAL_CALL_PATTERN =
   /\(\s*(\{[\s\S]*?\})\s*\)\s*\.\s*([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(/g;
 
 /**
- * The attribute names a script reads through a DOM call, and the ones it
- * cannot resolve.
+ * A method a callee holds, and the receiver it is called on.
+ */
+interface HeldMethod {
+  /** The name of the method, when the analyser can read it. */
+  name: string | null;
+  /** True when the name is a computed member the analyser cannot read. */
+  computed: boolean;
+  /** The receiver the method is called on, when the analyser can read it. */
+  receiver: string | null;
+  /** The arguments the method receives. */
+  args: string[] | null;
+}
+
+/** The items of an array literal, when it is one. */
+function arrayItems(list: string): string[] | null {
+  const trimmed = list.trim();
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) return null;
+  return splitTopLevel(trimmed.slice(1, -1))
+    .map(item => item.trim())
+    .filter(item => item !== '');
+}
+
+/**
+ * The name of the property a descriptor reads.
+ *
+ * `Object.getOwnPropertyDescriptor(Element.prototype,'getAttribute')` reads
+ * the descriptor of the property `getAttribute`, so the value it holds is the
+ * method of that property.
+ */
+function descriptorPropertyName(descriptor: string): string | null {
+  const segments = parseChain(descriptor);
+  const last = segments[segments.length - 1];
+  if (!last || last.name === null) return null;
+  if (last.name.toLowerCase() !== 'getownpropertydescriptor') return null;
+  if (!last.args || last.args.length < 2) return null;
+  return resolveStringExpression((last.args[1] ?? '').trim());
+}
+
+/**
+ * The name of the member an expression ends with.
+ */
+function lastMemberName(expression: string): string | null {
+  const segments = parseChain(expression);
+  const last = segments[segments.length - 1];
+  return last?.name ?? null;
+}
+
+/**
+ * True when a segment of a chain is the reflective namespace.
+ *
+ * The reflective utilities are read by their owner: `Reflect.get(...)` is a
+ * reflective read and `map.get(...)` is an ordinary method of a map.
+ */
+function isReflectMember(segments: ChainSegment[], index: number): boolean {
+  const segment = segments[index];
+  return segment?.name?.toLowerCase() === 'reflect';
+}
+
+/**
+ * The methods a script holds, by the holders they arrive through.
+ *
+ * A method is a value, not a spelling: `img.getAttribute`, a name it is
+ * assigned to, a bound method, a prototype member and the value of a property
+ * descriptor all hold the same method. The reader resolves the value the
+ * callee holds, so a read through a holder is a read of the method it holds.
+ */
+class HeldMethods {
+  /** The expression every name holds. */
+  private readonly expressions = new Map<string, string>();
+
+  constructor(content: string) {
+    for (const match of content.matchAll(NAMED_ASSIGNMENT_PATTERN)) {
+      const name = match[1] ?? '';
+      const expression = (match[2] ?? '').trim();
+      if (!name || !expression) continue;
+      this.expressions.set(name, expression);
+    }
+  }
+
+  /**
+   * The method a call holds.
+   *
+   * `holder.call(receiver, ...)` and `holder.apply(receiver, [...])` call the
+   * method the holder holds, with the receiver they are given.
+   */
+  resolveCall(callee: string, args: string[] | null): HeldMethod | null {
+    const trimmed = callee.trim();
+    const segments = parseChain(trimmed);
+    const last = segments[segments.length - 1];
+    if (!last) return null;
+
+    if (
+      last.name !== null &&
+      (last.name === 'call' || last.name === 'apply') &&
+      segments.length >= 2
+    ) {
+      const held = stripMembers(trimmed, 1);
+      if (held === null) return null;
+      const receiver = args && args.length > 0 ? (args[0] ?? null) : null;
+      let methodArgs: string[] | null = null;
+      if (last.name === 'apply') {
+        const list = args && args.length > 1 ? (args[1] ?? null) : null;
+        methodArgs = list === null ? null : arrayItems(list);
+      } else {
+        methodArgs = args ? args.slice(1) : null;
+      }
+      const method = this.resolveMethod(held, methodArgs, 0);
+      if (!method) return null;
+      return { ...method, receiver: receiver ?? method.receiver };
+    }
+
+    // A reflective property read fetches the method it names; it does not call
+    // it. The read is a read of the attribute only when the fetched method is
+    // called, which the `.call` and the `.apply` branch above follow.
+    if (last.name === 'get' && segments.length >= 2 && isReflectMember(segments, segments.length - 2)) {
+      return null;
+    }
+
+    return this.resolveMethod(trimmed, args, 0);
+  }
+
+  /**
+   * The method an expression holds.
+   */
+  private resolveMethod(
+    expression: string,
+    args: string[] | null,
+    depth: number
+  ): HeldMethod | null {
+    if (depth > 4) return null;
+    const trimmed = expression.trim();
+    if (!trimmed) return null;
+
+    // A name holds the method it was assigned.
+    if (/^[A-Za-z_$][\w$]*$/.test(trimmed)) {
+      const held = this.expressions.get(trimmed);
+      if (held === undefined) return null;
+      return this.resolveMethod(held, args, depth + 1);
+    }
+
+    const segments = parseChain(trimmed);
+    const last = segments[segments.length - 1];
+    if (!last) return null;
+
+    // A bound method holds the method it binds.
+    if (last.name === 'bind' && segments.length >= 2) {
+      const held = stripMembers(trimmed, 1);
+      if (held === null) return null;
+      const method = this.resolveMethod(held, args, depth + 1);
+      if (!method) return null;
+      const bound = last.args && last.args.length > 0 ? (last.args[0] ?? null) : null;
+      return { ...method, receiver: bound ?? method.receiver };
+    }
+
+    // The value of a property descriptor holds the method the property names.
+    if (last.name === 'value' && segments.length >= 2) {
+      const descriptor = stripMembers(trimmed, 1);
+      if (descriptor === null) return null;
+      const named = descriptorPropertyName(descriptor);
+      if (named === null) return null;
+      return { name: named, computed: false, receiver: null, args };
+    }
+
+    // A reflected property holds the method it names: `Reflect.get(holder,
+    // 'getAttribute')`.
+    if (last.name === 'get' && segments.length >= 2 && isReflectMember(segments, segments.length - 2)) {
+      const named =
+        last.args && last.args.length > 1
+          ? resolveStringExpression((last.args[1] ?? '').trim())
+          : null;
+      if (named === null) return null;
+      return { name: named, computed: false, receiver: null, args };
+    }
+
+    return {
+      name: last.name,
+      computed: last.name === null,
+      receiver: stripMembers(trimmed, 1),
+      args,
+    };
+  }
+}
+
+/**
+ * A read of an attribute, and the element it reads.
+ */
+interface AttributeRead {
+  /** The attribute the read names, when the analyser can read it. */
+  name: string | null;
+  /** The receiver the read is called on, when the analyser can read it. */
+  receiver: string | null;
+  /** True when the name is a computed member the analyser cannot read. */
+  computed: boolean;
+}
+
+/**
+ * The attribute names a script reads through a DOM call, and the element each
+ * read is called on.
  *
  * The spelling of the call does not matter: `img.getAttribute('alt')`,
  * `img.getAttribute?.('alt')`, `img['get'+'Attribute']('alt')` and
  * `Element.prototype.getAttribute.call(img,'alt')` all read the `alt`
- * attribute of the image. A method name or an attribute name the analyser
- * cannot resolve is a generic state read.
+ * attribute of the image. The holder of the method does not matter either:
+ * `var g=img.getAttribute; g.call(img,'alt')` reads the same attribute. A
+ * method name or an attribute name the analyser cannot resolve is a generic
+ * state read.
  */
-function attributeReadCalls(content: string): { name: string | null }[] {
-  const reads: { name: string | null }[] = [];
+function attributeReadCalls(content: string): AttributeRead[] {
+  const reads: AttributeRead[] = [];
+  const methods = new HeldMethods(content);
 
   for (const match of content.matchAll(METHOD_CALL_PATTERN)) {
     const members = calleeMembers(match[1] ?? '');
     if (members.length === 0) continue;
 
-    let method = members[members.length - 1] as { name: string | null; computed: boolean };
-    let args = readCallArguments(content, match.index + match[0].length);
+    const held = methods.resolveCall(
+      match[1] ?? '',
+      readCallArguments(content, match.index + match[0].length)
+    );
+    if (!held) continue;
 
-    // `fn.call(receiver, argument)` and `fn.apply(receiver, [argument])` call
-    // `fn` with the receiver as the first argument.
-    if (method.name !== null && (method.name === 'call' || method.name === 'apply') && members.length >= 2) {
-      const spelling = method.name;
-      method = members[members.length - 2] as { name: string | null; computed: boolean };
-      if (spelling === 'apply') {
-        const list = args && args.length > 1 ? args[1] : null;
-        const first = list === null ? null : /^\s*\[([^\]]*)\]/.exec(list)?.[1]?.split(',')[0] ?? null;
-        args = first === null ? null : [first];
-      } else {
-        args = args ? args.slice(1) : null;
-      }
-    }
-
-    if (method.name === null) {
+    if (held.name === null) {
       // A computed method name may be an attribute read.
-      if (method.computed) reads.push({ name: null });
+      if (held.computed) {
+        reads.push({ name: null, receiver: held.receiver, computed: true });
+      }
       continue;
     }
-    if (!isAttributeReadMethod(method.name)) continue;
+    if (!isAttributeReadMethod(held.name)) continue;
 
     // The namespaced methods read the local name, which follows the namespace.
-    const position = attributeReadPosition(method.name) ?? 0;
-    const argument = args && args.length > position ? args[position] : null;
-    reads.push({ name: argument === null ? null : resolveStringExpression(argument.trim()) });
+    const position = attributeReadPosition(held.name) ?? 0;
+    const argument = held.args && held.args.length > position ? held.args[position] : null;
+    reads.push({
+      name: argument === null ? null : resolveStringExpression(argument.trim()),
+      receiver: held.receiver,
+      computed: false,
+    });
   }
 
   // A tagged-template invocation is a call: `img.getAttribute`alt`` calls the
@@ -739,7 +941,11 @@ function attributeReadCalls(content: string): { name: string | null }[] {
     if (members.length === 0) continue;
     const method = members[members.length - 1];
     if (method.name === null || !isAttributeReadMethod(method.name)) continue;
-    reads.push({ name: resolveStringExpression(`\`${match[2] ?? ''}\``) });
+    reads.push({
+      name: resolveStringExpression(`\`${match[2] ?? ''}\``),
+      receiver: stripMembers(match[1] ?? '', 1),
+      computed: false,
+    });
   }
 
   return reads;
@@ -747,7 +953,7 @@ function attributeReadCalls(content: string): { name: string | null }[] {
 
 /** The attribute names a script reads, and the ones it cannot resolve. */
 function attributeNameReads(content: string): { name: string | null }[] {
-  return attributeReadCalls(content);
+  return attributeReadCalls(content).map(read => ({ name: read.name }));
 }
 
 /** A computed property read such as `element["al"+"t"]`. */
@@ -4090,44 +4296,148 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
 interface RuntimeScript {
   content: string;
   writes: ScriptWrite[];
+  /** The elements the script can reach. */
+  bindings: ElementBindings;
+}
+
+/** The mutations a script observes. */
+interface ObservedMutations {
+  /** The script watches attribute changes. */
+  attributes: boolean;
+  /** The script watches the child list. */
+  childList: boolean;
+}
+
+/** The construction of a mutation observer. */
+const OBSERVER_CONSTRUCTION_PATTERN =
+  /\bnew\s+([A-Za-z_$][\w$]*(?:\s*(?:\.\s*[A-Za-z_$][\w$]*|\[[^\]]*\]))*\s*)\(/g;
+
+/** The call that starts the observation of a mutation observer. */
+const OBSERVE_CALL_PATTERN = /\.\s*observe\s*\(/g;
+
+/**
+ * The names that hold a mutation observer.
+ *
+ * The observer is a value, not a spelling: `MutationObserver`, a name it is
+ * assigned to, `window.MutationObserver`, `window['Mutation'+'Observer']` and
+ * a subclass all create the same observer.
+ */
+function observerNames(content: string): Set<string> {
+  const names = new Set(['MutationObserver']);
+
+  // A name the observer is assigned to. The names are read until they stop
+  // changing, so an alias of an alias is an alias too.
+  for (let round = 0; round < 3; round++) {
+    let changed = false;
+    for (const match of content.matchAll(NAMED_ASSIGNMENT_PATTERN)) {
+      const name = match[1] ?? '';
+      const expression = (match[2] ?? '').trim();
+      if (!name || names.has(name)) continue;
+      const member = lastMemberName(expression);
+      if (!member || !names.has(member)) continue;
+      names.add(name);
+      changed = true;
+    }
+    if (!changed) break;
+  }
+
+  // A subclass of the observer observes what the observer observes. The
+  // parent may be reached through the global object: `extends
+  // window.MutationObserver` extends the same observer.
+  for (const match of content.matchAll(CLASS_PATTERN)) {
+    const name = match[1] ?? '';
+    const parent = /extends\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)/.exec(match[0])?.[1] ?? '';
+    const member = lastMemberName(parent);
+    if (name && member && names.has(member)) names.add(name);
+  }
+
+  return names;
 }
 
 /**
- * True when a script observes attribute changes.
+ * The mutations a script observes.
  *
  * A mutation observer that watches attributes reacts to every attribute the
- * fix adds, so the script that owns it reacts to the fix. An observer that
- * watches the child list alone does not.
+ * fix adds, and one that watches the child list reacts to every element the
+ * fix introduces. The browser delivers a record only for a node that is in the
+ * document, so the writer judges the observer by the records it can receive.
  */
-function scriptObservesAttributes(content: string): boolean {
-  if (!/MutationObserver\s*\(/.test(content)) return false;
+function scriptObservesMutations(content: string): ObservedMutations {
+  const observes: ObservedMutations = { attributes: false, childList: false };
+  const names = observerNames(content);
 
-  const observe = /\.observe\s*\(/.exec(content);
-  if (!observe) return true;
-  const args = readCallArguments(content, observe.index + observe[0].length);
-  if (args === null || args.length < 2) return true;
+  let observer = false;
+  for (const match of content.matchAll(OBSERVER_CONSTRUCTION_PATTERN)) {
+    const segments = parseChain(match[1] ?? '');
+    const last = segments[segments.length - 1];
+    if (!last || last.name === null || !names.has(last.name)) continue;
+    observer = true;
+  }
+  if (!observer) return observes;
 
-  const options = (args[1] ?? '').trim();
-  if (!options.startsWith('{')) return true;
-  if (/attributes\s*:\s*true/.test(options)) return true;
-  if (/\battributes\b\s*:/.test(options)) return false;
-  return false;
+  for (const match of content.matchAll(OBSERVE_CALL_PATTERN)) {
+    const args = readCallArguments(content, match.index + match[0].length);
+    if (args === null || args.length < 2) {
+      // The options cannot be read: the observer may watch anything.
+      observes.attributes = true;
+      observes.childList = true;
+      continue;
+    }
+
+    const options = (args[1] ?? '').trim();
+    if (!options.startsWith('{')) {
+      // The options are not a literal: the observer may watch anything.
+      observes.attributes = true;
+      observes.childList = true;
+      continue;
+    }
+
+    if (/attributes\s*:\s*true/.test(options)) observes.attributes = true;
+    if (/childList\s*:\s*true/.test(options)) observes.childList = true;
+  }
+
+  return observes;
 }
 
 /**
  * True when a script reads the state of the page generically.
  *
  * A generic read reacts to every attribute the fix adds: the analyser cannot
- * tell which one the runtime waits for.
+ * tell which one the runtime waits for. An observer that watches the child
+ * list reacts to the elements the fix introduces, so it is a generic read
+ * only when the fix introduces an element. An observer that watches the
+ * attributes is not a generic read: the fix sets the attribute while the
+ * element is not yet in the document, so the browser delivers no record.
  */
-function scriptReadsGenericState(content: string): boolean {
+function scriptReadsGenericState(content: string, introducesElement: boolean): boolean {
   return (
     RUNTIME_GENERIC_STATE_READ_PATTERN.test(content) ||
     scriptReadsDynamicAttribute(content) ||
     scriptReadsDynamicProperty(content) ||
     scriptReadsDynamicSelector(content) ||
-    scriptObservesAttributes(content)
+    (introducesElement && scriptObservesMutations(content).childList)
   );
+}
+
+/**
+ * True when a read may be of the patched element.
+ *
+ * The receiver decides: a read of another element's attribute is not a read
+ * of the attribute the fix adds. Only a name the analyser reads as another
+ * element is another element: a receiver that is more than a name — a member,
+ * a call — may be the patched element, so it fails closed.
+ */
+function readMayBePatched(
+  read: AttributeRead,
+  bindings: ElementBindings,
+  patched: { tag: string; id: string | null; classes: Set<string> }
+): boolean {
+  if (read.receiver === null) return true;
+  if (!/^[A-Za-z_$][\w$]*$/.test(read.receiver.trim())) return true;
+  const value = bindings.values.resolve(read.receiver);
+  if (value.kind === 'unreadable') return true;
+  if (value.kind !== 'element') return false;
+  return reachMayInclude(value.reach, patched);
 }
 
 /**
@@ -4135,13 +4445,23 @@ function scriptReadsGenericState(content: string): boolean {
  *
  * The read may be a DOM call (`img.getAttribute('alt')`), a property
  * (`img.alt`), a reflected read (`Reflect.get(img,'alt')`), a dataset key or
- * a selector that names the attribute.
+ * a selector that names the attribute. The read is judged by the element it
+ * reads: a read of another element's attribute is not a read of the attribute
+ * the fix adds.
  */
-function scriptReadsFixAttribute(content: string, names: Set<string>): boolean {
+function scriptReadsFixAttribute(
+  content: string,
+  names: Set<string>,
+  bindings: ElementBindings,
+  patched: { tag: string; id: string | null; classes: Set<string> }
+): boolean {
   const wanted = new Set([...names].map(name => name.toLowerCase()));
 
   for (const read of attributeReadCalls(content)) {
-    if (read.name !== null && wanted.has(read.name.toLowerCase())) return true;
+    if (read.name === null) continue;
+    if (!wanted.has(read.name.toLowerCase())) continue;
+    if (!readMayBePatched(read, bindings, patched)) continue;
+    return true;
   }
 
   return (
@@ -4590,8 +4910,23 @@ function scriptSelectorNamesAttribute(content: string, names: Set<string>): bool
  * reacts to the fix: the mutation it performs is invisible to the isolated
  * verification browser. A name the script builds at runtime counts as well:
  * `'a' + 'lt'` is the name of the attribute the fix adds.
+ *
+ * The word search is a proxy for a read of the attribute, so it only applies
+ * to a script that reads an attribute of an element that may be the patched
+ * one: a read of another element's attribute does not name the attribute the
+ * fix adds.
  */
-function scriptNamesAttribute(content: string, names: Set<string>): boolean {
+function scriptNamesAttribute(
+  content: string,
+  names: Set<string>,
+  bindings: ElementBindings,
+  patched: { tag: string; id: string | null; classes: Set<string> }
+): boolean {
+  const reads = attributeReadCalls(content);
+  if (reads.length > 0 && !reads.some(read => readMayBePatched(read, bindings, patched))) {
+    return false;
+  }
+
   // A property read on a `dataset` receiver names a dataset key, so the
   // dataset reads are masked before the name is searched: `img.dataset.alt`
   // names the `data-alt` attribute, not the attribute the fix adds.
@@ -5019,7 +5354,9 @@ export async function planRepositoryFixes(
   const documentBases = new Map<string, URL>();
   const documentBaseInfo = new Map<string, { ids: Set<string>; hasBase: boolean }>();
   const runtimeMutationScripts: string[] = [];
-  const conditionalMutationScripts: string[] = [];
+  // The scripts that read a state and mutate an element. The bindings travel
+  // with them: the reader judges a read by the element it reads.
+  const conditionalMutationScripts: Array<{ content: string; bindings: ElementBindings }> = [];
   const selectorMutationScripts: string[] = [];
   const genericStateReadMutationScripts: string[] = [];
   // The scripts that write to the page, by the spelling of the write. The
@@ -5079,7 +5416,7 @@ export async function planRepositoryFixes(
         attributeReadCalls(content).length > 0 ||
         readsElementProperty(content, bindings)
       ) {
-        conditionalMutationScripts.push(content);
+        conditionalMutationScripts.push({ content, bindings });
       }
       if (selectorNameReads(content).length > 0) {
         selectorMutationScripts.push(content);
@@ -5108,7 +5445,7 @@ export async function planRepositoryFixes(
     // by reach and effect, so a write the analyser cannot follow fails closed.
     const writes = scriptWrites(content, bindings);
     if (writes.length > 0) {
-      runtimeWriteScripts.push({ content, writes });
+      runtimeWriteScripts.push({ content, writes, bindings });
     }
   };
 
@@ -5396,7 +5733,9 @@ export async function planRepositoryFixes(
       }
       if (
         added.size > 0 &&
-        (conditionalMutationScripts.some(content => scriptNamesAttribute(content, added)) ||
+        (conditionalMutationScripts.some(script =>
+          scriptNamesAttribute(script.content, added, script.bindings, patchedElement)
+        ) ||
           selectorMutationScripts.some(content => scriptSelectorNamesAttribute(content, added)) ||
           runtimeMutationScripts.some(content => scriptReadsAttributeProperty(content, added)) ||
           genericStateReadMutationScripts.length > 0)
@@ -5414,8 +5753,8 @@ export async function planRepositoryFixes(
         runtimeWriteScripts.some(script =>
           scriptReactsToFix(
             script,
-            scriptReadsFixAttribute(script.content, added) ||
-              scriptReadsGenericState(script.content)
+            scriptReadsFixAttribute(script.content, added, script.bindings, patchedElement) ||
+              scriptReadsGenericState(script.content, pairing.introduced.length > 0)
           )
         )
       ) {
@@ -5456,7 +5795,7 @@ export async function planRepositoryFixes(
             scriptReactsToFix(
               script,
               scriptReadsIntroducedAttribute(script.content, introducedAttributes) ||
-                scriptReadsGenericState(script.content)
+                scriptReadsGenericState(script.content, pairing.introduced.length > 0)
             )
           ))
       ) {

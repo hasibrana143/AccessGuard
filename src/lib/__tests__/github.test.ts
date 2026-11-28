@@ -3820,14 +3820,19 @@ describe('the twenty-first review regressions', () => {
 
   // ------------------------------------------------------- the observer
 
-  it('21-W5a: does not patch an element a script reacts to through an attribute observer', async () => {
+  it('21-W5a: writes a fix when a script watches the attributes of the page', async () => {
+    // The pin corrected by the twenty-second review: local Chromium measured
+    // that the browser delivers no attribute mutation record for an attribute
+    // the parser sets, so an attributes observer cannot react to the fix. The
+    // observer reacts only to a change the runtime applies to a node that is
+    // in the document.
     writerRepository(
       "document.querySelectorAll('img').forEach(function(img){new MutationObserver(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})})"
     );
 
     const plan = await planAltFix();
-    await expectRefused(plan);
-    await expectNoWrite(plan);
+    await expectWritten(plan);
+    await expectOneWrite(plan);
   });
 
   it('21-W5b: writes a fix when an observer watches the child list alone', async () => {
@@ -4776,5 +4781,350 @@ describe('the twenty-first review template-marker regressions', () => {
     );
 
     await expectReviewed(await planAltFix());
+  });
+});
+
+describe('the twenty-second review regressions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fileContents.clear();
+    mocks.createOrUpdateFileContents.mockResolvedValue({ data: { content: {} } });
+  });
+
+  async function planAltFix(
+    remediationCode = '<img id="target" class="card" src="x" alt="Photo">',
+    elementHtml = '<img id="target" class="card" src="x">'
+  ) {
+    return planRepositoryFixes('token', 'owner', 'repo', 'main', [
+      {
+        id: 'v1',
+        ruleId: 'image-alt',
+        elementHtml,
+        remediationCode,
+      },
+    ]);
+  }
+
+  async function expectRefused(plan: Awaited<ReturnType<typeof planRepositoryFixes>>) {
+    expect(plan.refusedFixIds).toEqual(['v1']);
+    expect(plan.appliedFixIds).toEqual([]);
+    expect(plan.reviewFixIds).toEqual([]);
+    expect(plan.fileWrites).toEqual([]);
+  }
+
+  async function expectWritten(plan: Awaited<ReturnType<typeof planRepositoryFixes>>) {
+    expect(plan.refusedFixIds).toEqual([]);
+    expect(plan.appliedFixIds).toEqual(['v1']);
+    expect(plan.reviewFixIds).toEqual([]);
+    expect(plan.fileWrites).toHaveLength(1);
+  }
+
+  /** A refused candidate writes nothing. */
+  async function expectNoWrite(plan: Awaited<ReturnType<typeof planRepositoryFixes>>) {
+    const result = await applyRepositoryFixPlan('token', 'owner', 'repo', 'accessguard/fix-x', plan);
+    expect(mocks.createOrUpdateFileContents).not.toHaveBeenCalled();
+    expect(result).toEqual({ filesModified: [], fixesAppliedTotal: 0, appliedFixIds: [] });
+  }
+
+  /** A written candidate writes the file it planned. */
+  async function expectOneWrite(plan: Awaited<ReturnType<typeof planRepositoryFixes>>) {
+    const result = await applyRepositoryFixPlan('token', 'owner', 'repo', 'accessguard/fix-x', plan);
+    expect(mocks.createOrUpdateFileContents).toHaveBeenCalledTimes(1);
+    expect(result.filesModified).toEqual([{ path: 'index.html', fixesApplied: 1 }]);
+  }
+
+  /** A repository whose runtime code is the given script. */
+  function writerRepository(script: string) {
+    tree(['index.html', 'styles.css']);
+    fileContent(
+      'index.html',
+      `<html><body><img id="target" class="card" src="x"><script>${script}</script></body></html>`
+    );
+    fileContent('styles.css', 'body{color:#000}');
+  }
+
+  /**
+   * A repository whose runtime reads a state and then writes.
+   *
+   * The read is the expression the script tests and the mutation the one it
+   * runs when the read succeeds.
+   */
+  function writerConditionalRepository(read: string, mutation: string) {
+    writerRepository(
+      `document.querySelectorAll('img').forEach(function(img){if(${read})${mutation}})`
+    );
+  }
+
+  // ------------------------------------------------------ the markup of a container
+
+  it('22-H1a: does not patch an element a script reacts to through the markup of the body', async () => {
+    // The markup of the body carries the attribute the fix adds, so the script
+    // branches on the state the fix adds. The name of the attribute is built
+    // at runtime, so the verdict cannot depend on its spelling.
+    writerConditionalRepository(
+      "document.body.innerHTML.indexOf('al'+'t')>-1",
+      "img.classList.add('overlay')"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H1b: does not patch an element a script reacts to through the markup of a container', async () => {
+    writerConditionalRepository(
+      "document.querySelector('div').innerHTML.indexOf('x')>-1",
+      "img.classList.add('overlay')"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H1c: does not patch an element a script reacts to through the markup of a parent', async () => {
+    writerConditionalRepository(
+      "img.parentElement.innerHTML.indexOf('x')>-1",
+      "img.classList.add('overlay')"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H1d: does not patch an element a script reacts to through the markup of the document', async () => {
+    writerConditionalRepository(
+      "document.documentElement.innerHTML.indexOf('x')>-1",
+      "img.classList.add('overlay')"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H1e: does not patch an element a script reacts to through the markup of the body', async () => {
+    writerConditionalRepository(
+      "document.body.innerHTML==='x'",
+      "img.classList.add('overlay')"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H1f: writes a fix when a script logs the markup of a container', async () => {
+    // The markup is only passed on: the script mutates nothing, so it cannot
+    // take the patched element over.
+    writerRepository("console.log(document.body.innerHTML)");
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
+  });
+
+  it('22-H1g: writes a fix when a script keeps the markup of a container', async () => {
+    writerRepository("const html = document.body.innerHTML; console.log(html)");
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
+  });
+
+  it('22-H1h: writes a fix when a script reacts to the text of a container', async () => {
+    // The text of a container does not carry the attributes of the elements
+    // it holds, so the fix does not activate the script.
+    writerConditionalRepository(
+      "document.body.textContent.indexOf('x')>-1",
+      "img.classList.add('overlay')"
+    );
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
+  });
+
+  // -------------------------------------------------------- the holder of the method
+
+  it('22-H2a: does not patch an element a script reads the attribute of through a name', async () => {
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){var g = img.getAttribute; if(g.call(img,'alt')!==null) img.classList.add('overlay')})"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H2b: does not patch an element a script reads the attribute of through a bound method', async () => {
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){var g = img.getAttribute.bind(img); if(g('alt')!==null) img.classList.add('overlay')})"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H2c: does not patch an element a script reads the attribute of through a prototype', async () => {
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){var g = Element.prototype.getAttribute; if(g.call(img,'alt')!==null) img.classList.add('overlay')})"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H2d: does not patch an element a script reads the attribute of through a descriptor', async () => {
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){if(Object.getOwnPropertyDescriptor(Element.prototype,'getAttribute').value.call(img,'alt')!==null) img.classList.add('overlay')})"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H2e: does not patch an element a script reads the attribute of through a chain of holders', async () => {
+    // The reader follows the chain of holders to the method it holds: it must
+    // not stop at the first one.
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){var a = img.getAttribute; var b = a; if(b.call(img,'alt')!==null) img.classList.add('overlay')})"
+    );
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
+  });
+
+  it('22-H2f: does not patch an element a script reads the attribute of through the direct spellings', async () => {
+    const spellings = [
+      "img.getAttribute('alt')",
+      "img.getAttribute?.('alt')",
+      "img['get'+'Attribute']('alt')",
+      "Element.prototype.getAttribute.call(img,'alt')",
+      "Element.prototype.getAttribute.apply(img,['alt'])",
+      "img.getAttributeNS(null,'alt')",
+      "img.hasAttribute('alt')",
+      "img.getAttributeNames()",
+      "img.attributes",
+      "img.outerHTML",
+      "document.body.outerHTML",
+    ];
+
+    for (const spelling of spellings) {
+      writerConditionalRepository(spelling, "img.classList.add('overlay')");
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    }
+  });
+
+  it('22-H2g: writes a fix when a read through a holder names another attribute or another element', async () => {
+    // The benign twin: the read names an attribute the fix does not add, or
+    // the attribute of another element, so it does not react to the fix.
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){var g = img.getAttribute; if(g('title')!==null) img.classList.add('overlay')})"
+    );
+
+    const attribute = await planAltFix();
+    await expectWritten(attribute);
+    await expectOneWrite(attribute);
+    mocks.createOrUpdateFileContents.mockClear();
+
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){var g = other.getAttribute; if(g('alt')!==null) img.classList.add('overlay')})"
+    );
+
+    const element = await planAltFix();
+    await expectWritten(element);
+    await expectOneWrite(element);
+  });
+
+  // ------------------------------------------------------------------- the observer
+
+  it('22-L1a: writes a fix when a script watches the attributes of the page', async () => {
+    // The repository of the twenty-second review (§4.5): the fix sets the
+    // attribute while the element is not yet in the document, so the browser
+    // delivers no attribute mutation record and the observer cannot react.
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){new MutationObserver(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})})"
+    );
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
+  });
+
+  it('22-L1b: writes a fix when a script watches the attributes through a holder', async () => {
+    // The alias spellings behave like the literal one: the observer is a
+    // value, not a spelling.
+    //
+    // The constructor spelling through the global object (`new
+    // window.MutationObserver(cb)`) is not in this list: the shipped
+    // fail-closed write refuses it because the analyser cannot read the
+    // receiver of the constructor call (`new window` is not a constructor it
+    // can place). That is the holder family of the twenty-second review
+    // (22-H4), not the observer rule.
+    const spellings = [
+      "const MO=MutationObserver;new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
+      "const MO=window.MutationObserver;new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
+      "const MO=window['Mutation'+'Observer'];new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
+      "class MO extends MutationObserver{};new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
+      "class MO extends window.MutationObserver{};new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
+    ];
+
+    for (const spelling of spellings) {
+      writerRepository(
+        `document.querySelectorAll('img').forEach(function(img){${spelling}})`
+      );
+
+      const plan = await planAltFix();
+      await expectWritten(plan);
+      await expectOneWrite(plan);
+      mocks.createOrUpdateFileContents.mockClear();
+    }
+  });
+
+  it('22-L1c: does not patch an element a script watches the child list for when the fix introduces an element', async () => {
+    // The fix inserts an element into the document, and the insertion is
+    // delivered as a child list record. The alias spellings deliver it too.
+    const spellings = [
+      "new MutationObserver(function(){img.classList.add('overlay')}).observe(document.body,{childList:true,subtree:true})",
+      "const MO=MutationObserver;new MO(function(){img.classList.add('overlay')}).observe(document.body,{childList:true,subtree:true})",
+      "const MO=window.MutationObserver;new MO(function(){img.classList.add('overlay')}).observe(document.body,{childList:true,subtree:true})",
+      "const MO=window['Mutation'+'Observer'];new MO(function(){img.classList.add('overlay')}).observe(document.body,{childList:true,subtree:true})",
+      "class MO extends MutationObserver{};new MO(function(){img.classList.add('overlay')}).observe(document.body,{childList:true,subtree:true})",
+    ];
+
+    for (const spelling of spellings) {
+      writerRepository(
+        `document.querySelectorAll('img').forEach(function(img){${spelling}})`
+      );
+
+      // The remediation introduces the span after the patched element, so the
+      // only element the fix adds is the attribute of the image: the refusal
+      // comes from the child list rule, not from an introduced attribute.
+      const plan = await planAltFix(
+        '<img id="target" class="card" src="x" alt="Photo"><span></span>'
+      );
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+      mocks.createOrUpdateFileContents.mockClear();
+    }
+  });
+
+  it('22-L1d: writes a fix when a script watches the child list and the fix introduces no element', async () => {
+    writerRepository(
+      "document.querySelectorAll('img').forEach(function(img){new MutationObserver(function(){img.classList.add('overlay')}).observe(document.body,{childList:true,subtree:true})})"
+    );
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
   });
 });
