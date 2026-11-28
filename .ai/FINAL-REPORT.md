@@ -1,6 +1,25 @@
 # AccessGuard — Final Report
 Cycle: **V23 — verified-fix engine + security hardening + twenty-first-cycle closure** · Date: 2026-11-28 · Owner: CTO agent
 
+## Current verification (2026-11-28 — twenty-second review)
+
+The twenty-second independent security review returned **NOT READY — Critical 0, High 4, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-22.md`, the tree `871d1cc`). The **release gate stays closed**.
+
+| ID | Severity | Surface | Effect |
+|---|---:|---|---|
+| 22-H1 | **High** | a markup read of a **container** (`.innerHTML`) is not a generic state read | the fix **causes** a takeover (1280×720, fixed, z 2147483647) |
+| 22-H2 | **High** | an attribute read through a **holder of the method** (alias / bound / prototype / descriptor) | the fix **causes** the same takeover |
+| 22-H3 | **High** | the object utility behind a **holder the analyser cannot read** | the fix is **emptied** — the fix is lost |
+| 22-H4 | **High** | the element behind a **holder the analyser cannot read** | the fix is **removed** — the fix is lost |
+| 22-L1 | **Low** | an attributes `MutationObserver` refuses every fix although the browser delivers **no** mutation record for a parser-set attribute | a fail-closed false positive |
+| 22-L2 | **Low** | one benign twin of the object-literal method call is refused | a fail-closed false positive |
+
+The reviewer also proved that **five of the twenty-first cycle's own closure claims** (21-W1, 21-W3, 21-W6, 21-H, 21-H2) hold only for the spellings that cycle measured. The common root cause: the analyser resolved a **holder** by its spelling and treated an **unresolved name** as "another value" instead of "a value it cannot place".
+
+**The closure** is `.ai/CLOSURE-23.md` — two scopes, three constructions, permanent regressions with their benign twins and a fails-before proof per scope. It is **IN PROGRESS**.
+
+The gate suite on the reviewed tree is green (typecheck 0 · lint 0 · vitest 54 files / 1229 tests · coverage 72.87 / 64.65 / 76.45 / 75.86 · build 0 (116 static pages) · Playwright chromium 79/79 · `npm audit` Critical 0 / High 0) — it does not cover the four reproductions, because the shipped regressions pin the spellings the twenty-first cycle measured and not the neighbouring ones.
+
 ## Current verification (2026-11-28 — twenty-first-cycle closure)
 
 The twenty-first independent security review returned **no verdict**: the reviewer died on a provider network error (`getaddrinfo ENOTFOUND integrate.api.nvidia.com`) in the middle of its run and wrote no artifact. The cycle was therefore closed from **its own surviving matrices** plus the CTO's independent probe. The matrices reduced to **8 root-cause families**, not 20 findings, and the CTO's own probes added **three** more — the **element-holder family** (an under-refusal), the **dataset-receiver family** (a fail-closed false positive) and the **template-marker family** (a destination rule that hid the writer's verdict). All **eleven** families are closed at their root cause, with **115 permanent regressions**.
