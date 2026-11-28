@@ -630,6 +630,34 @@ one to watch. The Trivy step ran with `severity=CRITICAL,HIGH` and
 No production deployment is claimed: the Deploy workflow skips every Vercel
 step without the credentials, and the owner's approval is still required.
 
+## The twenty-first-cycle closure (2026-11-28)
+
+The twenty-first cycle closed **eleven** root-cause families in three new commits
+on top of the two the cycle had already shipped: `5d06986` (the writer scope) and
+`f6d8790` (the destination scope) were already on the branch; `eb90773` carries the
+**element-holder scope**, the **dataset-receiver scope** and the **template-marker
+scope**, and `871d1cc` is the state of record — `origin/main` now points at it.
+
+The twenty-first reviewer returned **no verdict** (it died on a provider network
+error in the middle of its run), so the cycle was closed from its own surviving
+matrices plus the CTO's own Chromium probe. The closure ships **115 permanent
+regressions** and the gate suite on the combined tree is green: typecheck 0 · lint
+0 · vitest 54 files / **1229 tests** · coverage 72.87 / 64.65 / 76.45 / 75.86 ·
+build 0 (116 static pages) · Playwright chromium 79/79 · `npm audit` Critical 0 /
+High 0.
+
+The four workflows were watched on the pushed head `871d1cc`:
+
+| Workflow | Run | Conclusion | What it proves |
+|---|---|---|---|
+| CI | `46131361553` | green | the gate — lint, the source-only typecheck, vitest with the coverage gate, the standalone build, `npm audit` and the Playwright chromium suite |
+| Docker | `46131361557` | green | the image builds, the Trivy scan finds no HIGH/CRITICAL and the SBOM is attested |
+| AccessGuard Scan | `46131361575` | green | the dogfooding scan (skips with a notice without the API key) |
+| Deploy | `46131361576` | green | the secret-gated deploy path (every Vercel step is skipped — no credentials) |
+
+No production deployment is claimed: the Deploy workflow skips every Vercel step
+without the credentials, and the owner's approval is still required.
+
 ## Local environment
 
 - Docker services `accessguard-postgres-1` / `accessguard-redis-1` carry the
