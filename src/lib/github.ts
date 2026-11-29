@@ -1738,6 +1738,12 @@ const FOR_OF_PATTERN =
 /** An item pushed onto an array. */
 const ARRAY_PUSH_PATTERN = /\b([A-Za-z_$][\w$]*)\s*\.\s*push\s*\(([^)]*)\)/g;
 
+/** An entry a map is given after it is made. */
+const MAP_SET_PATTERN = /\b([A-Za-z_$][\w$]*)\s*\.\s*set\s*\(/g;
+
+/** An item a set is given after it is made. */
+const SET_ADD_PATTERN = /\b([A-Za-z_$][\w$]*)\s*\.\s*add\s*\(/g;
+
 /** A class the script declares. */
 const CLASS_PATTERN =
   /\bclass\s+([A-Za-z_$][\w$]*)\s*(?:extends\s+[A-Za-z_$][\w$]*\s*)?\{/g;
@@ -1772,6 +1778,23 @@ const RESERVED_WORDS = new Set([
   'var',
   'void',
   'yield',
+]);
+
+/**
+ * The words that make the chain in front of them another statement.
+ *
+ * The condition of a statement is not a part of the chain in front of it:
+ * `if (x) img` holds `img`, so the chain of `img` is `img` and not
+ * `if (x) img`.
+ */
+const CHAIN_BREAKERS = new Set([
+  'catch',
+  'finally',
+  'for',
+  'if',
+  'switch',
+  'try',
+  'while',
 ]);
 
 /**
@@ -2319,6 +2342,12 @@ class ElementValues {
   /** The items every array is given. */
   private readonly pushed = new Map<string, string[]>();
 
+  /** The entries every map is given after it is made. */
+  private readonly mapEntries = new Map<string, Array<[string, string]>>();
+
+  /** The items every set is given after it is made. */
+  private readonly setItems = new Map<string, string[]>();
+
   /** The bindings the resolver reads the elements and the call sites from. */
   private readonly bindings: ElementBindings;
 
@@ -2407,6 +2436,28 @@ class ElementValues {
         .filter(item => item !== '');
       if (items.length === 0) continue;
       this.pushed.set(name, [...(this.pushed.get(name) ?? []), ...items]);
+    }
+
+    // A map that is filled after it is made holds the entries it is given.
+    for (const match of content.matchAll(MAP_SET_PATTERN)) {
+      const name = match[1] ?? '';
+      if (!name) continue;
+      const args = readCallArguments(content, match.index + match[0].length);
+      if (!args || args.length < 2) continue;
+      const entries = this.mapEntries.get(name) ?? [];
+      entries.push([(args[0] ?? '').trim(), (args[1] ?? '').trim()]);
+      this.mapEntries.set(name, entries);
+    }
+
+    // A set that is filled after it is made holds the items it is given.
+    for (const match of content.matchAll(SET_ADD_PATTERN)) {
+      const name = match[1] ?? '';
+      if (!name) continue;
+      const args = readCallArguments(content, match.index + match[0].length);
+      if (!args || args.length === 0) continue;
+      const items = this.setItems.get(name) ?? [];
+      items.push((args[0] ?? '').trim());
+      this.setItems.set(name, items);
     }
 
     for (const match of content.matchAll(FUNCTION_BODY_PATTERN)) {
@@ -2745,7 +2796,12 @@ class ElementValues {
     if (bound || expression !== undefined || unknown) {
       const values = bound ? bound.map(text => this.resolve(text, depth + 1)) : [];
       if (expression !== undefined) {
-        values.push(this.withPushed(name, this.withRoot(this.resolve(expression, depth + 1), name, [])));
+        values.push(
+          this.withFilled(
+            name,
+            this.withPushed(name, this.withRoot(this.resolve(expression, depth + 1), name, []))
+          )
+        );
       }
       if (unknown) values.push({ kind: 'unknown' });
       return this.merge(values);
@@ -2809,6 +2865,28 @@ class ElementValues {
     const pushed = this.pushed.get(name);
     if (!pushed || pushed.length === 0) return value;
     if (value.kind === 'array') return { kind: 'array', items: [...value.items, ...pushed] };
+    return value;
+  }
+
+  /**
+   * The collection a name holds, with the entries it is given after it is
+   * made.
+   *
+   * A map that is filled after it is made holds the entries it is given, and
+   * a set that is filled after it is made holds the items it is given: the
+   * write through them reaches the element they carry.
+   */
+  private withFilled(name: string, value: ElementValue): ElementValue {
+    if (value.kind === 'map') {
+      const entries = this.mapEntries.get(name);
+      if (!entries || entries.length === 0) return value;
+      return { kind: 'map', entries: [...value.entries, ...entries] };
+    }
+    if (value.kind === 'set') {
+      const items = this.setItems.get(name);
+      if (!items || items.length === 0) return value;
+      return { kind: 'set', items: [...value.items, ...items] };
+    }
     return value;
   }
 
@@ -3008,6 +3086,10 @@ class ElementValues {
       if (name === 'values' || name === 'keys' || name === 'entries') {
         return { kind: 'iterator', items: value.items };
       }
+      // A set that is filled holds the item it is given.
+      if (name === 'add') {
+        return { kind: 'set', items: [...value.items, args[0] ?? ''] };
+      }
       return { kind: 'none' };
     }
 
@@ -3030,6 +3112,10 @@ class ElementValues {
           if (this.sameKey(entryKey, key)) return this.resolve(entryValue, depth + 1);
         }
         return { kind: 'none' };
+      }
+      // A map that is filled holds the entry it is given.
+      if (name === 'set') {
+        return { kind: 'map', entries: [...value.entries, [args[0] ?? '', args[1] ?? '']] };
       }
       return { kind: 'none' };
     }
@@ -3262,6 +3348,121 @@ function stripMembers(text: string, count: number): string | null {
 }
 
 /**
+ * The name that ends before a position, whitespace apart.
+ *
+ * `img` ends at the position the `.` of `img.el` starts at. The owner of a
+ * bracket is the name in front of it, and a space may stand between the two:
+ * `if (x)` owns its bracket through the space.
+ */
+function nameBefore(content: string, end: number): string | null {
+  let from = end;
+  while (from > 0 && /\s/.test(content[from - 1] as string)) from--;
+  const stop = from;
+  while (from > 0 && /[\w$]/.test(content[from - 1] as string)) from--;
+  if (from === stop) return null;
+  return content.slice(from, stop);
+}
+
+/**
+ * The position of the member access a method is read through.
+ *
+ * The position is the index of the `.` before the method name, or -1 when
+ * the method is not a member of anything.
+ */
+function memberAccessBefore(content: string, methodIndex: number): number {
+  let index = methodIndex;
+  while (index > 0 && /\s/.test(content[index - 1] as string)) index--;
+  if (index === 0 || content[index - 1] !== '.') return -1;
+  return index - 1;
+}
+
+/**
+ * The chain a walk found, and the boundary it stopped at.
+ *
+ * The chain is the expression the statement holds. The boundary tells whether
+ * the walk stopped at the condition of a statement: the scanner may glue that
+ * condition in front of the expression, so the two readings of the chain have
+ * to be compared before the walked chain is used.
+ */
+interface WalkedChain {
+  /** The chain the walk built. */
+  chain: string;
+  /** True when the walk stopped at the condition of a statement. */
+  condition: boolean;
+}
+
+/**
+ * The chain that ends at a position, when the chain holds brackets.
+ *
+ * The call pattern holds a chain of names, members and calls whose arguments
+ * carry no bracket of their own. A holder the script builds — `new Map([['k',
+ * img]])`, `[img]`, `Promise.resolve(img)` — carries brackets, so the pattern
+ * loses the front of the chain and the call is read as a call of a name the
+ * script never binds. This scanner walks the source backwards and holds the
+ * whole chain, brackets and all.
+ *
+ * The chain of a statement is the expression the statement holds, not its
+ * condition: `if (x) [img]` holds `[img]`, so the walk stops at the condition
+ * and returns the expression it has built.
+ */
+function chainBefore(
+  content: string,
+  end: number,
+  pairs: Map<number, number>
+): WalkedChain | null {
+  let index = end;
+  let start = end;
+  let condition = false;
+
+  while (index > 0) {
+    // The whitespace and the optional chaining of the chain.
+    while (index > 0 && /[\s?]/.test(content[index - 1] as string)) index--;
+    if (index === 0) break;
+
+    const character = content[index - 1] as string;
+
+    // A call or a group: the chain holds the whole bracket.
+    if (character === ')' || character === ']') {
+      const open = pairs.get(index - 1);
+      if (open === undefined) break;
+      // The condition of a statement ends the chain: the statement holds the
+      // expression the walk has built, not the condition in front of it.
+      const owner = nameBefore(content, open);
+      if (owner !== null && CHAIN_BREAKERS.has(owner)) {
+        condition = true;
+        break;
+      }
+      index = open;
+      start = open;
+      continue;
+    }
+
+    // A name: the head of the chain or a member of it.
+    if (/[A-Za-z_$0-9]/.test(character)) {
+      let from = index;
+      while (from > 0 && /[\w$]/.test(content[from - 1] as string)) from--;
+      const name = content.slice(from, index);
+      // A keyword is not a part of the chain: `return img` holds `img`.
+      if (RESERVED_WORDS.has(name) && name !== 'new') break;
+      index = from;
+      start = from;
+      continue;
+    }
+
+    // A member access joins two parts of the chain.
+    if (character === '.') {
+      index--;
+      continue;
+    }
+
+    break;
+  }
+
+  if (start === end) return null;
+  return { chain: content.slice(start, end), condition };
+}
+
+/**
  * A call whose callee starts with a group.
  *
  * `({el: img}).el.removeAttribute('alt')`, `[img][0].removeAttribute('alt')`
@@ -3329,9 +3530,15 @@ const DESTRUCTURING_PATTERN =
 /** A chain the analyser reads, with the calls it may hold. */
 const CHAIN_SOURCE = `[A-Za-z_$][\\w$]*(?:${MEMBER_ACCESS_SOURCE}|\\s*\\([^()\\n]*\\))*`;
 
-/** A callback parameter of an iteration over a collection. */
+/**
+ * A callback parameter of an iteration over a collection.
+ *
+ * The pattern finds the iteration and the parameter of its callback. The
+ * collection the iteration walks is read from the source, so a collection
+ * that carries brackets — `new Set([img])` — is read as well.
+ */
 const ITERATION_CALLBACK_PATTERN = new RegExp(
-  `(${CHAIN_SOURCE})\\s*\\.\\s*(?:forEach|map|filter|some|every|find|findIndex|flatMap)\\s*\\(\\s*` +
+  `\\.\\s*(?:forEach|map|filter|some|every|find|findIndex|flatMap)\\s*\\(\\s*` +
     `(?:function\\s*(?:\\*\\s*)?(?:\\(\\s*)?([A-Za-z_$][\\w$]*)|` +
     `\\(\\s*([A-Za-z_$][\\w$]*)\\s*\\)\\s*=>|([A-Za-z_$][\\w$]*)\\s*=>)`,
   'g'
@@ -3613,17 +3820,6 @@ class ScriptFunctions {
 }
 
 /**
- * The text of a call, with the `new` keyword it may carry.
- *
- * A constructor call is written `new Map(…)`, but the pattern that finds the
- * call starts at the name, so the keyword is recovered from the source.
- */
-function withNewKeyword(content: string, index: number, text: string): string {
-  if (/\bnew\s+$/.test(content.slice(Math.max(0, index - 8), index))) return `new ${text}`;
-  return text;
-}
-
-/**
  * The value a call site passes to a parameter.
  *
  * The parameter holds the element the argument holds, another value, or a
@@ -3682,6 +3878,9 @@ function functionDeclarationRanges(content: string): Array<[number, number]> {
  */
 function elementBindings(content: string): ElementBindings {
   const elements = new Map<string, ElementReach>();
+  // The brackets of the script: a collection the script builds is read from
+  // the source, brackets and all.
+  const pairs = bracketPairs(content);
   const bindings: ElementBindings = {
     elements,
     bound: new Map(),
@@ -3714,9 +3913,19 @@ function elementBindings(content: string): ElementBindings {
     // The parameter of a callback over a collection is the item the
     // collection holds.
     for (const match of content.matchAll(ITERATION_CALLBACK_PATTERN)) {
-      const parameter = match[2] ?? match[3] ?? match[4] ?? '';
+      const parameter = match[1] ?? match[2] ?? match[3] ?? '';
       if (!parameter) continue;
-      const receiver = withNewKeyword(content, match.index, match[1] ?? '');
+      const walked = chainBefore(content, match.index, pairs);
+      if (walked === null) {
+        // The collection cannot be read: the parameter is an unknown holder,
+        // so the write through it fails closed.
+        if (!bindings.unknown.has(parameter)) {
+          bindings.unknown.add(parameter);
+          changed = true;
+        }
+        continue;
+      }
+      const receiver = walked.chain;
       const value = bindings.values.resolve(receiver);
 
       if (value.kind === 'array' || value.kind === 'set') {
@@ -4013,6 +4222,58 @@ function matchingBracket(text: string): number {
     }
   }
   return -1;
+}
+
+/**
+ * The brackets of a content, by the position of the one that closes them.
+ *
+ * A chain the scanner holds has to know where a bracket ends: the front of
+ * the chain is found by walking the source backwards, and the bracket that
+ * opens the one in front of it is the one the walk jumps to. The pairs are
+ * read forwards, so a bracket inside a string does not close a literal.
+ */
+function bracketPairs(content: string): Map<number, number> {
+  const pairs = new Map<number, number>();
+  const stack: number[] = [];
+  let quote: string | null = null;
+
+  for (let index = 0; index < content.length; index++) {
+    const character = content[index] as string;
+
+    if (quote !== null) {
+      if (character === '\\') {
+        index++;
+        continue;
+      }
+      if (character === quote) quote = null;
+      continue;
+    }
+
+    if (character === '"' || character === "'" || character === '`') {
+      quote = character;
+      continue;
+    }
+
+    if (character === '(' || character === '[' || character === '{') {
+      stack.push(index);
+      continue;
+    }
+
+    if (character === ')' || character === ']' || character === '}') {
+      const open = stack.pop();
+      if (open === undefined) continue;
+      const opener = content[open] as string;
+      if (
+        (opener === '(' && character === ')') ||
+        (opener === '[' && character === ']') ||
+        (opener === '{' && character === '}')
+      ) {
+        pairs.set(index, open);
+      }
+    }
+  }
+
+  return pairs;
 }
 
 /**
@@ -4431,6 +4692,8 @@ interface ScriptCall {
   method: string | null;
   /** The arguments, when the analyser can read them. */
   args: string[] | null;
+  /** True when the scanner lost the receiver of the call. */
+  lost: boolean;
 }
 
 /** The call a match of a call pattern describes. */
@@ -4438,15 +4701,46 @@ function buildScriptCall(
   content: string,
   index: number,
   matched: string,
-  callee: string
+  callee: string,
+  pairs: Map<number, number>
 ): ScriptCall {
   const split = splitMember(callee);
   let receiver = split.receiver;
+  const method = split.member;
+
+  // The call pattern cannot hold a chain that carries brackets, so the front
+  // of the chain is recovered from the source: the holder the script builds
+  // is read by the value it holds.
+  let recovered = false;
+  let member = false;
+  if (method !== null) {
+    const methodIndex = index + callee.lastIndexOf(method);
+    const dot = memberAccessBefore(content, methodIndex);
+    member = dot !== -1;
+    if (member) {
+      const walked = chainBefore(content, dot, pairs);
+      if (walked !== null) {
+        const chain = walked.chain;
+        // The scanner may have lost the front of the chain — a holder that
+        // carries brackets — or glued the condition of a statement in front of
+        // it. The walked chain is the expression the statement holds, so it is
+        // the receiver when the two readings agree on it.
+        const agrees =
+          receiver === null ||
+          chain.endsWith(receiver) ||
+          (walked.condition && receiver.endsWith(chain));
+        if (agrees) {
+          receiver = chain;
+          recovered = true;
+        }
+      }
+    }
+  }
 
   // A `new` expression is written without its keyword in the callee, so the
   // keyword is recovered from the source.
   const constructed = /\bnew\s+$/.test(content.slice(Math.max(0, index - 8), index));
-  if (receiver !== null && constructed) receiver = `new ${receiver}`;
+  if (receiver !== null && constructed && !recovered) receiver = `new ${receiver}`;
 
   return {
     index,
@@ -4455,6 +4749,7 @@ function buildScriptCall(
     receiver,
     method: split.member,
     args: readCallArguments(content, index + matched.length),
+    lost: receiver === null && member,
   };
 }
 
@@ -4466,12 +4761,13 @@ function buildScriptCall(
  */
 function scriptCalls(content: string): ScriptCall[] {
   const calls: ScriptCall[] = [];
+  const pairs = bracketPairs(content);
 
   for (const match of content.matchAll(METHOD_CALL_PATTERN)) {
-    calls.push(buildScriptCall(content, match.index, match[0], match[1] ?? ''));
+    calls.push(buildScriptCall(content, match.index, match[0], match[1] ?? '', pairs));
   }
   for (const match of content.matchAll(GROUP_CALL_PATTERN)) {
-    calls.push(buildScriptCall(content, match.index, match[0], match[1] ?? ''));
+    calls.push(buildScriptCall(content, match.index, match[0], match[1] ?? '', pairs));
   }
 
   calls.sort((left, right) => left.index - right.index);
@@ -4718,7 +5014,16 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
 
     if (isPureReadMethod(method.name)) continue;
 
-    if (call.receiver === null) continue;
+    if (call.receiver === null) {
+      // The scanner lost the receiver: a dangerous method through it may be
+      // the write that empties the alternative text, so it fails closed. An
+      // ordinary method through it is not a write of the element.
+      if (call.lost) {
+        const write = unknownMethodWrite(method.name, receiver, args);
+        if (write) writes.push(write);
+      }
+      continue;
+    }
     const object = chainObject(call.receiver, bindings);
     // A receiver the analyser cannot read may be the patched element: the
     // write fails closed.

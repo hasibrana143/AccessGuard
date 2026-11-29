@@ -4866,6 +4866,21 @@ describe('the twenty-second review regressions', () => {
     writerRepository(`document.querySelectorAll('img').forEach(function(img){${script}})`);
   }
 
+  /**
+   * A repository whose runtime selects an element by itself.
+   *
+   * The markup carries the patched element and another one, so a script that
+   * selects the other element selects an element that is there.
+   */
+  function holderRepository(script: string) {
+    tree(['index.html', 'app.js']);
+    fileContent(
+      'index.html',
+      '<html><body><img id="target" class="card" src="x"><span id="other"></span></body></html>'
+    );
+    fileContent('app.js', script);
+  }
+
   // ------------------------------------------------------ the markup of a container
 
   it('22-H1a: does not patch an element a script reacts to through the markup of the body', async () => {
@@ -5385,4 +5400,166 @@ describe('the twenty-second review regressions', () => {
     await expectRefused(plan);
     await expectNoWrite(plan);
   });
+
+  // ------------------------------------------ the holder shapes the analyser cannot see
+
+  /**
+   * Every holder the analyser could not follow.
+   *
+   * A holder that carries brackets — an inline map, an inline set, an inline
+   * array, a promise — is a holder the analyser cannot read when the scanner
+   * loses the front of the chain. The write through it empties the
+   * alternative text of the element it carries, so the fix must not be
+   * written.
+   *
+   * The benign twin lands on the same side as the direct form of the same
+   * write: the write of the attribute the fix adds is refused whatever
+   * element it reaches, so a holder must not change the verdict of the write
+   * it carries.
+   */
+  const UNREADABLE_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }[] = [
+    {
+      id: '23-H1',
+      shape: 'an inline map',
+      harmful: "new Map([['k',document.querySelector('img')]]).get('k').removeAttribute('alt')",
+      benign: "new Map([['k',document.getElementById('other')]]).get('k').removeAttribute('alt')",
+    },
+    {
+      id: '23-H2',
+      shape: 'an inline set',
+      harmful: "new Set([document.querySelector('img')]).forEach(function(el){ el.removeAttribute('alt') })",
+      benign: "new Set([document.getElementById('other')]).forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H3',
+      shape: 'a map filled after it is made',
+      harmful:
+        "const m=new Map(); m.set('k',document.querySelector('img')); m.get('k').removeAttribute('alt')",
+      benign:
+        "const m=new Map(); m.set('k',document.getElementById('other')); m.get('k').removeAttribute('alt')",
+    },
+    {
+      id: '23-H4',
+      shape: 'an inline map that is iterated',
+      harmful:
+        "new Map([['k',document.querySelector('img')]]).forEach(function(v){ v.removeAttribute('alt') })",
+      benign:
+        "new Map([['k',document.getElementById('other')]]).forEach(function(v){ v.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H5',
+      shape: 'an inline map that writes the attribute',
+      harmful: "new Map([['k',document.querySelector('img')]]).get('k').setAttribute('alt','')",
+      benign: "new Map([['k',document.getElementById('other')]]).get('k').setAttribute('alt','')",
+    },
+    {
+      id: '23-H6',
+      shape: 'a promise of a query',
+      harmful:
+        "Promise.resolve(document.querySelector('img')).then(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "Promise.resolve(document.getElementById('other')).then(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H7',
+      shape: 'an inline array that is iterated',
+      harmful: "[document.querySelector('img')].forEach(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "[document.getElementById('other')].forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H8',
+      shape: 'a set filled after it is made',
+      harmful:
+        "const s=new Set(); s.add(document.querySelector('img')); s.forEach(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "const s=new Set(); s.add(document.getElementById('other')); s.forEach(function(el){ el.removeAttribute('alt') })",
+    },
+  ];
+
+  for (const holder of UNREADABLE_HOLDERS) {
+    it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+      holderRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+      holderRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  // ------------------------------- the holder shapes in a statement-condition position
+
+  /**
+   * Every holder that follows the condition of a statement.
+   *
+   * The chain of a statement is the expression the statement holds, not the
+   * condition in front of it: `if (x) [img]` holds `[img]`. A scanner that
+   * keeps the condition in the chain reads the holder as a name nothing binds
+   * — another value — and the write that empties the alternative text of the
+   * patched element is judged benign, so the fix is written.
+   *
+   * The benign twin lands on the same side as the direct form of the same
+   * write: the write of the attribute the fix adds is refused whatever element
+   * it reaches.
+   */
+  const CONDITION_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }[] = [
+    {
+      id: '23-H9',
+      shape: 'an inline array after an if condition',
+      harmful:
+        "if (true) [document.querySelector('img')].forEach(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "if (true) [document.getElementById('other')].forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H10',
+      shape: 'an inline array after an if condition, indexed',
+      harmful: "if (true) [document.querySelector('img')][0].removeAttribute('alt')",
+      benign: "if (true) [document.getElementById('other')][0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H11',
+      shape: 'an inline map after an if condition without a space',
+      harmful:
+        "if(true) new Map([['k',document.querySelector('img')]]).get('k').removeAttribute('alt')",
+      benign:
+        "if(true) new Map([['k',document.getElementById('other')]]).get('k').removeAttribute('alt')",
+    },
+  ];
+
+  for (const holder of CONDITION_HOLDERS) {
+    it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+      holderRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+      holderRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
 });
