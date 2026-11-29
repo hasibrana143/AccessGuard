@@ -22,8 +22,37 @@ Last verification: 2026-11-28
 | Nineteenth independent review | **NOT READY — Critical 0, High 3, Medium 2, Low 2** (`.ai/SECURITY-REVIEW-19.md`); the three High findings are **closed at their root cause** in the shipped source, the two Medium findings and the two Low findings are closed in the destination CSS reader (see the nineteenth-review section below) |
 | Twentieth independent review | **NOT READY — Critical 0, High 6, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-20.md`); **all eight findings are closed at their root cause** in the shipped source (`e11832f`, `2a3249e`), together with the two residuals the closure exposed |
 | Twenty-first independent review | **NO VERDICT** — the reviewer died on a provider network error (`getaddrinfo ENOTFOUND integrate.api.nvidia.com`) mid-run and returned no verdict, so the cycle could not close on it. Its hunt matrices survived; the CTO preserved them outside the repository (`sr21-harness`), proved them with a local Chromium probe and used them as the hunt list. They reduced to **8 root-cause families**, not 20 findings, and the CTO's own probes added **three** more — the **element-holder family** (an under-refusal), the **dataset-receiver family** (a fail-closed false positive) and the **template-marker family** (a destination rule that hid the writer's verdict) — none of which is in the twentieth review's non-findings. **All eleven families are closed at their root cause** in the shipped source, with **115 permanent regressions** |
-| Twenty-second independent review | **NOT READY — Critical 0, High 4, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-22.md`, the tree `871d1cc`): 22-H1 (a markup read of a container is not a generic state read → the fix causes a takeover), 22-H2 (an attribute read through a holder of the method → the same takeover), 22-H3 (the object utility behind an unreadable holder → the fix is emptied), 22-H4 (the element behind an unreadable holder → the fix is removed), 22-L1 (the attributes observer refuses every fix although the browser delivers no mutation record for a parser-set attribute), 22-L2 (one benign twin is refused). The cycle is closed by `.ai/CLOSURE-23.md` |
+| Twenty-second independent review | **NOT READY — Critical 0, High 4, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-22.md`, the tree `871d1cc`): 22-H1 (a markup read of a container is not a generic state read -> the fix causes a takeover), 22-H2 (an attribute read through a holder of the method -> the same takeover), 22-H3 (the object utility behind an unreadable holder -> the fix is emptied), 22-H4 (the element behind an unreadable holder -> the fix is removed), 22-L1 (the attributes observer refuses every fix although the browser delivers no mutation record for a parser-set attribute), 22-L2 (one benign twin is refused). The cycle is closed by `.ai/CLOSURE-23.md` — **Scope 1 shipped** (`b1a6546`: 22-H1, 22-H2, 22-L1 with 19 permanent regressions) and **Scope 2 closed** (22-H3, 22-H4, 22-L2 with 34 permanent regressions). **All six findings are closed at their root cause; the release gate is opened only by the twenty-third independent review returning READY** |
 
+
+## Twenty-second-cycle closure (2026-11-28)
+
+The twenty-second reviewer returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2). The cycle
+closed all six findings at their root cause with **53 permanent regressions** across two scopes, and
+the gate suite on the combined tree is green.
+
+| Finding | Root cause closed | Permanent regressions |
+|---|---|---|
+| 22-H1 (High) | a markup read of a container is a **generic state read** — `.innerHTML` joins `.outerHTML`; the text content stays out | 8 |
+| 22-H2 (High) | an attribute read is resolved through the **holder of the method**, to a fixed point | 7 |
+| 22-H3 (High) | the object utility behind a holder the analyser cannot read is **recognised**, and an unreadable holder **fails closed on the dangerous surface** | 19 |
+| 22-H4 (High) | the element behind a holder the analyser cannot read is **followed**, or fails closed on the dangerous surface | 13 |
+| 22-L1 (Low) | the observer rule is narrowed to the mutation records the **browser actually delivers** | 4 |
+| 22-L2 (Low) | the benign twin of the object-literal method call stays writable | 2 |
+
+The CTO own evidence on the combined tree:
+
+| Proof | Result |
+|---|---|
+| the fails-before proof (only `src/lib/github.ts` reverted to `b1a6546`) | **22 failures** — `22-L1b`, `22-H3a`–`22-H3i`, `22-H4a`–`22-H4k`, `22-L2a`; the other 381 tests green |
+| the **parity matrix** (30 cases) | a holder **never** changes the verdict. At Scope 1, **14 of the 30** holder forms hid a write (`written` while their direct form was `refused`); at the closure, **0** do |
+| the over-refusal probe (27 cases) | 27/27 — the free-name convention, 11 ordinary-repository shapes and the dangerous-surface scoping all hold |
+| the twenty-second-review probe (45 cases) | 45/45 — every reproduction refused, every benign twin writable |
+| the real-route proof (9 cases, `POST /api/github/create-pr`) | 9/9 — every harmful shape answers **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin answers **HTTP 200** with the write, the pull request and the audit trail |
+| the gate suite | lint 0 · typecheck 0 · vitest **54 files / 1282 tests** · coverage **72.69 / 64.6 / 76.53 / 75.68** · build 0 (116 static pages) · Playwright chromium **79/79** · `npm audit` **Critical 0 / High 0** |
+
+Strix was **not** run for this cycle: every configured provider refuses the run (quota / EOL model /
+no credits), so no Strix result is claimed.
 
 ## Twenty-first cycle (2026-11-28) — closure shipped
 

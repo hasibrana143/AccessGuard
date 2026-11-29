@@ -1,6 +1,33 @@
 # AccessGuard — Final Report
 Cycle: **V23 — verified-fix engine + security hardening + twenty-first-cycle closure** · Date: 2026-11-28 · Owner: CTO agent
 
+## Current verification (2026-11-28 — twenty-second-cycle closure)
+
+The twenty-second independent review returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2).
+The cycle closed all six findings at their root cause in two scopes, with **53 permanent regressions**,
+and the gate suite on the combined tree is green.
+
+| Check | Result |
+|---|---|
+| `npm run lint` | PASS — exit 0, 0 errors |
+| `npx tsc -p tsconfig.check.json --noEmit` | PASS — exit 0 |
+| `npx vitest run --coverage` | PASS — 54 files, **1282 / 1282** tests |
+| Coverage | PASS — 72.69 / 64.6 / 76.53 / 75.68 against 55 / 50 / 58 / 57 |
+| `npm run build` | PASS — exit 0, 116 static pages |
+| `npx playwright test --project=chromium` | PASS — 79 passed, 0 failed, 0 skipped |
+| `npm audit --audit-level=high` | PASS — exit 0, Critical 0 / High 0 |
+
+The CTO own proofs: the **fails-before proof** at `b1a6546` shows **22 failures** with the other 381
+tests green; the **parity matrix** (30 cases) shows a holder **never** changes the verdict, and at
+Scope 1 **14 of the 30** holder forms hid a write; the **over-refusal probe** (27 cases) is 27/27; the
+**twenty-second-review probe** (45 cases) is 45/45; the **real-route proof** (9 cases through
+`POST /api/github/create-pr`) is 9/9.
+
+**The release gate is still closed.** It opens only when the twenty-third independent review returns
+READY (Critical 0, High 0). No production deployment is claimed: the repository has no secrets, so
+the Deploy workflow skips every Vercel step, and the approval of the owner is still required. Strix was
+not run for this cycle — every configured provider refuses the run — so no Strix result is claimed.
+
 ## Current verification (2026-11-28 — twenty-second review)
 
 The twenty-second independent security review returned **NOT READY — Critical 0, High 4, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-22.md`, the tree `871d1cc`). The **release gate stays closed**.

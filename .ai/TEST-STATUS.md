@@ -2,6 +2,42 @@
 
 Last run: 2026-11-28 (twenty-first-cycle closure)
 
+## Twenty-second-cycle closure evidence (2026-11-28)
+
+The twenty-second reviewer returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2). The cycle
+closed all six findings at their root cause in two scopes. Every number below is a measured run on
+the combined tree.
+
+### The gate suite
+
+| Check | Command | Result |
+|---|---|---|
+| Lint | `npm run lint` | **PASS** — exit 0, 0 errors (36.1 s) |
+| Typecheck (source only) | `npx tsc -p tsconfig.check.json --noEmit` | **PASS** — exit 0 (17.5 s) |
+| Unit + integration | `npx vitest run --coverage` | **PASS** — 54 files, **1282 / 1282** tests (41.8 s) |
+| Coverage | (the same run) | **PASS** — 72.69 / 64.6 / 76.53 / 75.68 against 55 / 50 / 58 / 57 |
+| Build | `npm run build` | **PASS** — exit 0, **116 static pages** (67.4 s) |
+| Browser E2E | `npx playwright test --project=chromium` | **PASS** — **79 passed**, 0 failed, 0 skipped (297.1 s) |
+| Dependency audit | `npm audit --audit-level=high` | **PASS** — exit 0, **Critical 0 / High 0** (15 moderate advisories, all in the development tooling chain) |
+
+### The CTO independent proofs
+
+| Proof | Harness | Result |
+|---|---|---|
+| the **fails-before proof** (Scope 2) | only `src/lib/github.ts` reverted to `b1a6546`, the regressions kept | **22 failures** — `22-L1b`, `22-H3a`–`22-H3i`, `22-H4a`–`22-H4k`, `22-L2a`; **381 passed** |
+| the **fails-before proof** (Scope 1) | only `src/lib/github.ts` reverted to `892eefd` | **13 failures** — `21-W5a`, `22-H1a`–`22-H1e`, `22-H2a`–`22-H2e`, `22-L1a`, `22-L1c` |
+| the **parity matrix** (30 cases) | each target judged in its direct form and behind a holder | a holder **never** changes the verdict. At Scope 1 **14 of the 30** holder forms hid a write (`written` while the direct form was `refused`); at the closure **0** do. The 6 free-name rows stay `written` |
+| the **over-refusal probe** (27 cases) | the free-name convention, 11 ordinary-repository shapes, the dangerous-surface scoping | **27 / 27** |
+| the **twenty-second-review probe** (45 cases) | every reproduction of the twenty-second review and its benign twin | **45 / 45** |
+| the **real-route proof** (9 cases) | `POST /api/github/create-pr` with a mocked transport | **9 / 9** — every harmful shape answers **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin answers **HTTP 200** with the write, the pull request and the audit trail |
+| the **Chromium measurement** of the observer premise | nine shapes in the repository own Chromium | a source-level fix delivers **no** attribute mutation record (the parser in the body and in the head, the literal and the aliased constructor, the detached node); the childList insertion **is** delivered |
+
+Every harness above is a temporary file under the CTO temp root; none of them is a shipped test and
+none of them is committed.
+
+Strix was **not** run for this cycle: every configured provider refuses the run (quota / EOL model /
+no credits), so no Strix result is claimed.
+
 ## Twenty-first-cycle closure evidence (2026-11-28)
 
 The twenty-first reviewer produced **no verdict** (it died on a provider network

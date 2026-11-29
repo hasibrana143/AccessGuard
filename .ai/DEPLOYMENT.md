@@ -658,6 +658,25 @@ The four workflows were watched on the pushed head `871d1cc`:
 No production deployment is claimed: the Deploy workflow skips every Vercel step
 without the credentials, and the owner's approval is still required.
 
+## The twenty-second-cycle closure (2026-11-28)
+
+The twenty-second reviewer returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2)
+in `.ai/SECURITY-REVIEW-22.md`. The cycle is closed in two scopes, in the order the
+plan (\`.ai/CLOSURE-23.md\`) fixes: **Scope 1** (the read family and the observer) and
+**Scope 2** (the holder family). Scope 1 shipped as \`b1a6546\` (the writer) and the
+state of record as \`7f21471\`; the four workflows were watched on the pushed head
+\`7f21471\`:
+
+| Workflow | Run | Conclusion | What it proves |
+|---|---|---|---|
+| CI | \`46177129749\` | green | the gate — lint, the source-only typecheck, vitest with the coverage gate, the standalone build, \`npm audit\` and the Playwright chromium suite |
+| Docker | \`46177129742\` | green | the image builds, the Trivy scan finds no HIGH/CRITICAL and the SBOM is attested |
+| AccessGuard Scan | \`46177129780\` | green | the dogfooding scan (skips with a notice without the API key) |
+| Deploy | \`46177129830\` | green | the secret-gated deploy path (every Vercel step is skipped — no credentials) |
+
+No production deployment is claimed: the Deploy workflow skips every Vercel step
+without the credentials, and the owner's approval is still required.
+
 ## Local environment
 
 - Docker services `accessguard-postgres-1` / `accessguard-redis-1` carry the
