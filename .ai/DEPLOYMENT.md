@@ -677,6 +677,22 @@ state of record as \`7f21471\`; the four workflows were watched on the pushed he
 No production deployment is claimed: the Deploy workflow skips every Vercel step
 without the credentials, and the owner's approval is still required.
 
+### The Scope 2 head (2026-11-28)
+
+Scope 2 (the holder family — 22-H3, 22-H4, 22-L2) shipped as `b2fb497` (the writer),
+`f339f53` (the state of record), `83dd799` (the documentation) and `4ab4714` (the volume
+chain). The four workflows were watched on the pushed head `4ab4714`:
+
+| Workflow | Run | Conclusion | What it proves |
+|---|---|---|---|
+| CI | `46212349084` | green | the gate — lint, the source-only typecheck, vitest with the coverage gate, the standalone build, `npm audit` and the Playwright chromium suite |
+| Docker | `46212348932` | green | the image builds, the Trivy scan finds no HIGH/CRITICAL and the SBOM is attested |
+| AccessGuard Scan | `46212349008` | green | the dogfooding scan (skips with a notice without the API key) |
+| Deploy | `46212348924` | green | the secret-gated deploy path (every Vercel step is skipped — no credentials) |
+
+No production deployment is claimed: the Deploy workflow skips every Vercel step
+without the credentials, and the owner's approval is still required.
+
 ## Local environment
 
 - Docker services `accessguard-postgres-1` / `accessguard-redis-1` carry the

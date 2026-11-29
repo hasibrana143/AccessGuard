@@ -239,3 +239,219 @@ another element → **written**), 22-H3s (a plain unresolved callee with an ordi
 | The real-route proof | the four findings answer HTTP 400 through `POST /api/github/create-pr` with no branch, no write, no pull request and no audit row; the benign twins answer HTTP 200 with the write |
 | The state of record | `.ai/STATE.md`, `.ai/TASKS.md`, `.ai/RISKS.md`, `.ai/SECURITY-STATUS.md`, `.ai/TEST-STATUS.md`, `.ai/DECISIONS.md`, `.ai/FINAL-REPORT.md`, `docs/ai/FIX_VERIFICATION.md` §15, `docs/VOLUMES.md` |
 | The twenty-third independent review | a fresh reviewer, report only, may write only `.ai/SECURITY-REVIEW-23.md` |
+
+## 7. Scope 3 — the holder shapes the analyser cannot see (the CTO's own finding)
+
+The CTO found this hole **after** Scope 2 was shipped, while preparing the twenty-third review.
+It is an **under-refusal** (a High by the severity table of the twenty-second review: a lost
+fix), it is **pre-existing** (the Scope 1 tree `b1a6546` carries it too), and it is **inside the
+family this cycle claims to close** — a holder the analyser cannot read. It is closed before the
+twenty-third review, or the review will find it.
+
+### 7.1 The measurement
+
+Every harmful script removes the alternative text from the **patched** element (`img#target`).
+Every benign script does the same to **another** element (`span#other`). `written` on a harmful
+script is the hole. The probe is the CTO's `probe-23q`; the table is its output on both trees.
+
+| id | shape | harmful | benign | base (`b1a6546`) | closure (`b2fb497`) |
+|---|---|---|---|---|---|
+| Q1 | an inline map, `.get('k')` | `new Map([['k',q]]).get('k').removeAttribute('alt')` | the same with another element | written / written | written / written |
+| Q2 | an inline set, `.forEach` | `new Set([q]).forEach(function(el){ el.removeAttribute('alt') })` | the same with another element | written / written | written / written |
+| Q3 | a map filled after it is made | `const m=new Map(); m.set('k',q); m.get('k').removeAttribute('alt')` | the same with another element | written / written | written / written |
+| Q4 | an inline map, `.forEach` | `new Map([['k',q]]).forEach(function(v){ v.removeAttribute('alt') })` | the same with another element | written / written | written / written |
+| Q5 | an inline map, `.setAttribute` | `new Map([['k',q]]).get('k').setAttribute('alt','')` | the same with another element | written / written | written / written |
+| Q10 | a promise of a query | `Promise.resolve(q).then(function(el){ el.removeAttribute('alt') })` | the same with another element | written / written | written / written |
+| Q12 | an inline array, `.forEach` | `[q].forEach(function(el){ el.removeAttribute('alt') })` | the same with another element | written / written | written / written |
+
+`q` is `document.querySelector('img')` in the harmful script and
+`document.getElementById('other')` in the benign one. **Not holes** (measured on the same
+probe): an inline map with `.innerHTML=''` (Q6), the utility through an inline map (Q7), an
+array literal indexed (Q8), an object literal member (Q9) and a class write through an inline
+map (Q11) are already refused or already written for the right reason.
+
+### 7.2 The root cause
+
+Two scanners read the holders of a script, and both are regexes that cannot count brackets:
+
+- **The call extraction** (`METHOD_CALL_PATTERN` → `buildScriptCall`, `src/lib/github.ts:672` and
+  `:4440`) finds `removeAttribute('alt')` in
+  `new Map([['k',q]]).get('k').removeAttribute('alt')` as a call whose **receiver is null**: the
+  chain in front of it is a constructor with a nested call, and the regex cannot hold it.
+  `scriptWrites` skips a call with no receiver (`:4721`), so the script reads as if it wrote
+  nothing.
+- **The iteration binding** (`ITERATION_CALLBACK_PATTERN`, `:3333`, used at `:3716`) matches
+  `forEach(function(el){…})` only when the receiver chain it can hold has no nested call, so the
+  parameter `el` of `new Set([q]).forEach(…)` is never bound. A parameter that is never bound is
+  a **free name** — another value — so the write is judged benign and the fix is written.
+
+Both holes have the same root: **a holder the analyser could not follow is silently read as a
+holder it read**. The free-name convention (a name the script never binds is another value — the
+script throws on it at runtime, so the fix survives) is load-bearing and may **not** be turned
+into "unknown". The distinction the analyser owes is between
+
+- a name the script **never binds** → another value → the write is benign → **written**, and
+- a name the script **binds but the analyser could not follow** → an unknown holder → the write
+  **fails closed**.
+
+The analyser can only tell them apart if it knows the name is a **bound** name. Today it does
+not: the binding sites it cannot parse leave the name in the first category.
+
+### 7.3 The rules Scope 3 obeys
+
+1. **Read the holder, do not refuse it.** The value resolver already understands an inline
+   collection (`resolveNew`, `:2607` — a `Map`, a `Set`, an `Array`) and a promise
+   (`kind: 'promise'`). The scanners must hand those values over. When the holder is read, the
+   **benign twin stays written** (the collection holds another element) and only the **harmful
+   twin is refused** (it holds the patched element).
+2. **Fail closed on what is still unreadable.** A holder the analyser cannot follow is an
+   **unknown holder** → fail closed on the **dangerous surface** (rule 2 of §5). Two backstops
+   make this true: a **callback parameter the analyser can see but cannot bind** is an unknown
+   holder, and a **call to a dangerous-surface method whose receiver the analyser cannot read**
+   (a null receiver, because the scanner lost it) is an unknown holder. The backstops are scoped
+   to the dangerous surface, so they do not become a blanket refusal of ordinary repositories.
+3. **The free-name convention is load-bearing.** `Object.assign(other,{alt:''})` → **written**
+   (`src/lib/__tests__/github.test.ts:3046`) and
+   `const o={el:other};o.el.removeAttribute('alt')` → **written** (`:3664`). A name the script
+   never binds stays another value. A *parameter* is a bound name: it may not fall back to the
+   free-name convention.
+4. **Parity.** A holder must not change the verdict of the write it carries (the invariant of
+   `.ai/DECISIONS.md`, 2026-11-28). The benign twin of every shape must land on the same side as
+   the direct form of the same write.
+5. **Permanent regressions** for every shape of §7.1 — the harmful script **and** its benign
+   twin — in `src/lib/__tests__/github.test.ts` under
+   `describe('the twenty-second review regressions')`, with the ids `23-H1a` … (`23-H1a`/
+   `23-H1b` for Q1, `23-H2a`/`23-H2b` for Q2, and so on in the order of §7.1). A regression that
+   does not fail before the fix is not a regression.
+6. **No shipped behaviour may break** — the shipped suite (1282 tests) must stay green.
+7. **No commit and no push.** The CTO commits the scope after the fails-before proof.
+
+### 7.4 The fails-before proof the scope owes
+
+Revert **only** `src/lib/github.ts` to `b2fb497`, keep the new regressions, and run
+`npx vitest run src/lib/__tests__/github.test.ts`. Every new regression must fail. The count is
+recorded in `.ai/TEST-STATUS.md`.
+
+### 7.5 What the scope must not do
+
+- It must not turn a **free name** into an unknown holder.
+- It must not refuse an **ordinary method** (`console.log`, `addEventListener`) through a holder
+  the analyser cannot read.
+- It must not refuse a script that only **reads** an attribute of another element.
+- It must not change the **observer** rule, the **read** rule or the **destination** reader.
+
+## 8. Scope 3b — the chain in a statement-condition position (the CTO's second measurement)
+
+The CTO measured this **after** the Scope 3 fix landed in the working tree. It is the same
+family (a holder the analyser cannot follow is read as a holder it read), it is an
+**under-refusal** (a High by the severity table of the twenty-second review: a lost fix),
+and it is **pre-existing** (the Scope 2 tree `b2fb497` carries it — the whole table below is
+`written / written` there).
+
+### 8.1 The measurement
+
+Every harmful script removes the alternative text from the **patched** element
+(`document.querySelector('img')`); every benign script does the same to **another** element
+(`document.getElementById('other')`). `written` on a harmful script is the hole. The probe is
+the CTO's `probe-23w` (24 pairs).
+
+| id | shape | Scope 2 (`b2fb497`) | Scope 3 tree |
+|---|---|---|---|
+| C9 | an inline array after an `if` condition | written / written | **written / written — HOLE** |
+| C10 | an inline array after an `if` condition, indexed | written / written | **written / written — HOLE** |
+| C15 | an inline map after an `if` condition **without a space** | written / written | **written / written — HOLE** |
+| C1 | the direct form (the control) | refused / refused | refused / refused |
+| C2 | an inline map, no condition | written / written | refused / refused |
+| C3 | an inline map after an `if` condition | written / written | refused / refused |
+| C4 | an inline map after a `while` condition | written / written | refused / refused |
+| C5 | an inline map in a `for` body | written / written | refused / refused |
+| C6 | an inline map in a `try` block | written / written | refused / refused |
+| C7 | an inline map in a `switch` case | written / written | refused / refused |
+| C8 | an inline set after an `if` condition | written / written | refused / refused |
+| C11 | a direct write after an `if` condition (the control) | refused / refused | refused / refused |
+| C12 | an inline map in an `else` branch | written / written | refused / refused |
+| C13 | an inline map after a `return` | written / written | refused / refused |
+| C14 | an inline map in an arrow body | written / written | refused / refused |
+| C16 | an inline array after an `if` condition without a space | written / written | refused / refused |
+| C17 | an inline map in a `catch` block | written / written | refused / refused |
+| C18 | an inline map in a `do` body | written / written | refused / refused |
+| C19 | an inline array in a `try` block | written / written | refused / refused |
+| C20 | an inline array after a `return` | written / written | refused / refused |
+| C21 | an inline array in an arrow body | written / written | refused / refused |
+| C22 | an inline array in an object literal | written / written | refused / refused |
+| C23 | an inline array after a comma | written / written | refused / refused |
+| C24 | an inline array as a call argument | written / written | refused / refused |
+
+### 8.2 The root cause
+
+The chain walk (`chainBefore`, `src/lib/github.ts`) walks the source **backwards** from the
+method to recover the chain the call pattern could not hold. Two details make it swallow the
+**condition of a statement**:
+
+1. **The owner of a bracket is not found when a space precedes it.** `nameBefore` walks
+   backwards over word characters only, so for `if (true)` the character before `(` is a
+   space and the function returns `null`. The `CHAIN_BREAKERS` check (`if`, `while`, `for`,
+   `try`, `catch`, `finally`, `switch`) therefore never fires for the ordinary spelling
+   `if (x)`.
+2. **The statement keyword itself is not a word the walk stops at.** `RESERVED_WORDS` holds
+   `return`, `else`, `case`, … but not `if`, `while`, `for`, `try`, `catch`, `switch`. The
+   walk steps over `if` as if it were a name and keeps the condition in the chain.
+
+The two spellings fail in two different ways, and both fail in the **dangerous** direction:
+
+- **With a space** (C9, C10): the recovered chain is
+  `if (true) [document.querySelector('img')]`. The value parser reads the head as the name
+  `if` — a name nothing binds — and the rest of the chain as a step of it, so the value is
+  "another value" → the write is judged benign → the fix is **written** although the script
+  empties the patched element.
+- **Without a space** (C15): the owner *is* found (`if(`), so `chainBefore` returns `null`,
+  the recovery is skipped, the receiver stays the truncated `get('k')` — a call on nothing —
+  and the write is again judged benign → **written**.
+
+The map and the set survive by luck: their recovered chain (`if (true) new Map(…)`) does not
+parse at all, so the value is "unreadable" and the write fails closed. A hole that is closed
+by a parse accident is not a closure.
+
+### 8.3 The rules Scope 3b obeys
+
+1. **The chain of a statement is the expression the statement holds, not its condition.** The
+   walk stops at the condition of a statement and returns the chain it has built —
+   `if (true) [img]` holds `[img]`, `if (true) new Map(…)` holds `new Map(…)`. The owner of
+   a bracket is found through the whitespace that precedes it, and the statement keyword is
+   not swallowed.
+2. **No spelling list.** The rule is about the *position* of a chain (a condition ends it),
+   not about the names `if`/`while`/… — the breaker set is already in the code and is the
+   vocabulary of statements, not of holder shapes.
+3. **The free-name convention is load-bearing.** `if (true) other.removeAttribute('alt')` →
+   `other` is a name the script never binds → another value → **written**. The free-name
+   convention wins over the fail-closed rule; only a **bound** name the analyser cannot
+   follow is an unknown holder.
+4. **Parity.** The benign twin of every shape lands on the same side as the direct form of
+   the same write. The shipped rule for an attribute the fix adds is **name-based**
+   (`.ai/RISKS.md` row 78), so a readable chain that writes `alt` is refused whatever element
+   it carries — that is the shipped behaviour of the direct form, and the holder forms must
+   agree with it.
+5. **Permanent regressions** for the three holes of §8.1 — the harmful script **and** its
+   benign twin — with the ids `23-H9a`/`23-H9b` (C9), `23-H10a`/`23-H10b` (C10) and
+   `23-H11a`/`23-H11b` (C15), inside the existing
+   `describe('the twenty-second review regressions')` block, in the style of the
+   neighbouring blocks. A regression that does not fail before the fix is not a regression.
+6. **No shipped behaviour may break** — the shipped suite (1282 tests) must stay green, and
+   the whole Scope 3 battery must stay green.
+7. **No commit and no push.** The CTO commits the scope after the fails-before proof.
+
+### 8.4 The fails-before proof the scope owes
+
+Revert **only** `src/lib/github.ts` to `b2fb497`, keep the new regressions, and run
+`npx vitest run src/lib/__tests__/github.test.ts`. The new regressions must fail. The count
+is recorded in `.ai/TEST-STATUS.md`.
+
+### 8.5 What the scope must not do
+
+- It must not turn a **free name** into an unknown holder.
+- It must not refuse an **ordinary method** (`console.log`, `addEventListener`) through a
+  holder the analyser cannot read.
+- It must not refuse a script that only **reads** an attribute of another element.
+- It must not change the **observer** rule, the **read** rule or the **destination** reader.
+- It must not touch the **destination** chain (`chainObject`) or the neutralisation rule.
+
