@@ -809,6 +809,125 @@ The gate suite on the shipped tree: source-only typecheck 0, lint 0, vitest 54 f
 58 / 57), build 0 (116 static pages), Playwright chromium 79 / 79, `npm audit
 --audit-level=high` Critical 0 / High 0 (15 moderate, dev-tooling only).
 
+## 15. The twenty-second-cycle closure (V23)
+
+The twenty-second independent review returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2).
+Its six findings reduced to **three constructions**, and the cycle closed all of them at their root
+cause with **53 permanent regressions** across two scopes: **Scope 1** (`b1a6546` — the read family
+and the observer) and **Scope 2** (the holder family).
+
+### 15.1 A read is judged by the value it carries (22-H1, 22-H2)
+
+The markup of a **container** carries the attributes of the elements it holds, so a read of it is a
+read of the state the fix adds. `.innerHTML` therefore joins `.outerHTML` in the **generic state
+read** family — and the rule is **coarse**: the shipped machinery refuses a generic state read only
+when the script **mutates** an element, so a script that reads a container markup and mutates
+nothing (`console.log(document.body.innerHTML)`) stays **written**. A narrower rule (one that only
+fires when the markup value is *inspected* at the read) was rejected in the plan: it leaves
+`const html=document.body.innerHTML; if(html.indexOf(al+t)>-1) img.classList.add(overlay)`
+writable — the same defect through a holder. The **text** content of a container (`textContent`,
+`innerText`) stays out: Chromium measured that it carries no attribute.
+
+An attribute read is now resolved through the **holder of the method** to a fixed point: the reader
+resolves *what the callee holds* (a method), not the name of the callee last member. A name assigned
+from a member chain, a `.bind(...)` chain, a prototype member, a descriptor `.value` and a
+`Reflect.get` are all ways to hold a method, and each of them is followed. The read is judged by the
+**element** it reads, so a read of another element attribute stays writable.
+
+### 15.2 A mutation record is only delivered for a node that is in the document (22-L1)
+
+The CTO measured nine shapes in the repository own Chromium: a source-level fix sets the attribute
+while the element is **not yet in the document** (the parser sets it in the HTML, the framework sets
+it on the detached node), and the browser delivers **no** attribute mutation record for it. An
+**attributes** observer is therefore **not** a generic state read any more, and the alias spellings
+(`const MO=MutationObserver`, `window.MutationObserver`, `window[Mutation+Observer]`, a subclass, and
+the direct `new window.MutationObserver(...)` spelling) all behave like the literal one. A **childList**
+observer is different — the insertion of a new element **is** delivered — so it is a state read only
+when the fix **introduces an element**. The **accepted residual** is a framework that applies the
+changed attribute *after* the element is connected (a hydration update against a stale document);
+it is recorded as a risk, not refused, because the refusal would cost every repository with an
+observer its fix for a reaction the browser cannot deliver.
+
+### 15.3 A holder the analyser cannot place fails closed on the dangerous surface (22-H3, 22-H4, 22-L2)
+
+The **element family and the utility family now share one value resolver** (`ElementValues`); the
+parallel `HeldValues` reader is deleted. Two readers drift — a shape one of them can read and the
+other cannot is exactly the under-refusal the review reproduced.
+
+A name now has **three** verdicts, not two:
+
+| the name | meaning | the verdict |
+|---|---|---|
+| it holds the **patched element** (or an element whose reach may include it) | the write reaches the fix | **dangerous** |
+| it holds **another value** — another element, or a name the script never binds | the write does not reach the fix | **benign -> written** |
+| the analyser **cannot place it** | the write may reach the fix | **unknown -> fail closed** |
+
+The third verdict is the difference between a **free name** and a **parameter the analyser saw but
+could not bind**. A free name the script never binds is another value — the script throws on it at
+runtime, so the fix survives — and the shipped benign twins depend on it (`Object.assign(other,`) ->
+written, `const o={el:other};o.el.removeAttribute(alt)` -> written). A **parameter** the analyser
+saw but could not bind at the call site it did follow is an **unknown holder** and fails closed.
+Turning a free name into an unknown holder would refuse ordinary repositories — the twenty-second
+review watches for exactly that.
+
+The fail-closed rule is **scoped to the dangerous surface**: an attribute-writing method, a
+destruction, a class-list write of a class the fix adds, and a property write of a property that may
+be the attribute the fix adds. An ordinary method (`console.log`, `addEventListener`, `observe`)
+through a holder the analyser cannot read is **not** a write of the element, so it stays writable.
+The binder follows **every call site** — a plain-name callee, a **member** callee (`o.rm`), an
+inline function expression, an arrow and a callback — and a **collection** the analyser can read
+(`[img]`, `new Set([img])`, `new Map([[k,img]])`) binds its iteration parameter to the element it
+holds.
+
+### 15.4 The invariant the closure is judged by: parity
+
+A spelling list states the cases, not the property that keeps the family closed. The property is
+**parity**: **a holder must not change the verdict of the write it carries**. It is decidable, so the
+CTO measured it directly — 30 target/holder pairs, each judged in its direct form and behind a
+holder.
+
+| Tree | Holder forms that hid a write | Free-name rows that stayed written |
+|---|---|---|
+| Scope 1 (`b1a6546`) | **14 of 30** | 6 of 6 |
+| the closure | **0 of 30** | 6 of 6 |
+
+A holder that hides a write is an under-refusal (the fix is written although the script empties it);
+a holder that refuses what the direct form writes is a false positive. The closure moves every
+holder form onto the verdict of its direct form.
+
+One boundary stays and is recorded as a risk: a **query the analyser cannot resolve to a specific
+element** (`document.getElementById(other)`) is refused by the utility family even when it names an
+element other than the patched one. That refusal is **pre-existing** (the CTO measured it on the
+Scope 1 tree — the direct form was refused there too), it is **fail-closed**, and the holder forms
+now agree with it.
+
+### 15.5 What the CTO own probes measured in this cycle
+
+| Probe | Cases | Result |
+|---|---|---|
+| the **twenty-second-review probe** | 45 | **45/45** — every reproduction refused, every benign twin writable |
+| the **over-refusal probe** | 27 | **27/27** — the free-name convention, 11 ordinary-repository shapes and the dangerous-surface scoping |
+| the **parity matrix** | 30 | a holder never changes the verdict; **14 of 30** holder forms hid a write at Scope 1, **0** at the closure |
+| the **fails-before proof** (Scope 2) | 403 | **22 failures** with only `src/lib/github.ts` reverted to `b1a6546`; the other 381 green |
+| the **fails-before proof** (Scope 1) | 369 | **13 failures** with only `src/lib/github.ts` reverted to `892eefd` |
+| the **real-route proof** (`POST /api/github/create-pr`) | 9 | **9/9** — every harmful shape answers **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin answers **HTTP 200** with the write, the pull request and the audit trail |
+| the **Chromium measurement** of the observer premise | 9 | a source-level fix delivers **no** attribute mutation record; the childList insertion **is** delivered |
+
+### 15.6 The gate suite on the combined tree
+
+| Check | Result |
+|---|---|
+| `npm run lint` | PASS — exit 0, 0 errors |
+| `npx tsc -p tsconfig.check.json --noEmit` | PASS — exit 0 |
+| `npx vitest run --coverage` | PASS — 54 files, **1282 / 1282** tests (was 1229 on the twenty-first-cycle tree) |
+| Coverage | PASS — 72.69 / 64.6 / 76.53 / 75.68 against 55 / 50 / 58 / 57 |
+| `npm run build` | PASS — exit 0, 116 static pages |
+| `npx playwright test --project=chromium` | PASS — 79 passed, 0 failed, 0 skipped |
+| `npm audit --audit-level=high` | PASS — exit 0, Critical 0 / High 0 (15 moderate advisories, all in the development tooling chain) |
+
+Strix was **not** run for this cycle: every configured provider refuses the run (quota / EOL model /
+no credits), so no Strix result is claimed.
+
 ## 14. The twenty-first-cycle closure (V23)
 
 The twenty-first independent review produced **no verdict**: the reviewer died on a
@@ -856,11 +975,13 @@ call.
 ### 14.4 The markup read and the attribute observer (21-W5, 21-W6)
 
 The markup of the **element** (`outerHTML`) is a generic state read: it carries the
-attribute the fix adds. The markup of the **document** (`document.body.innerHTML`)
-deliberately stays out — the twentieth review recorded it as the customer's own
-unconditional runtime. An observer that watches **attributes** reacts to every
-attribute the fix adds; an observer that watches the child list alone is the benign
-twin.
+attribute the fix adds. The markup of the **document** (`document.body.innerHTML`) was
+deliberately kept out here — the twentieth review recorded it as the customer's own
+unconditional runtime — and the **twenty-second review proved that wrong**: a runtime
+that reads the markup of a container and branches on it takes the page over, so
+**15.1** corrects it. An observer that watches **attributes** reacts to every attribute
+the fix adds — **15.2** narrows that to the mutation records the browser actually
+delivers; an observer that watches the child list alone is the benign twin.
 
 ### 14.5 The destination reader judges the cascade winner (21-C1, 21-C2, 21-C3)
 
