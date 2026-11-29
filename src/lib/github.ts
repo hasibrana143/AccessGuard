@@ -1338,7 +1338,6 @@ interface RuntimeMutation {
 function runtimeMutations(content: string, bindings: ElementBindings): RuntimeMutation {
   let mutates = false;
   let dynamic = false;
-  const utilities = new HeldValues(content);
 
   for (const call of scriptCalls(content)) {
     const methodName = call.method;
@@ -1398,7 +1397,7 @@ function runtimeMutations(content: string, bindings: ElementBindings): RuntimeMu
 
     // `Object.assign(element, source)` and its spellings write to the element
     // they receive as an argument, not to their receiver.
-    const utility = objectUtilityCall(call.callee, args, utilities);
+    const utility = objectUtilityCall(call.constructed, args, bindings);
     if (utility && utility.method !== null && OBJECT_UTILITY_METHODS.has(utility.method)) {
       mutates = true;
       // The written names are the keys of the object: a literal without a
@@ -1607,7 +1606,7 @@ function parseChain(text: string): ChainSegment[] {
 
 /** The object a chain reads. */
 interface ChainObject {
-  kind: 'document' | 'element' | 'other' | 'unreadable';
+  kind: 'document' | 'element' | 'other' | 'unreadable' | 'unknown';
   reach: ElementReach | null;
 }
 
@@ -1671,12 +1670,22 @@ type ElementValue =
   | { kind: 'document' }
   | { kind: 'namespace' }
   | { kind: 'reflect' }
-  | { kind: 'object'; members: Map<string, string>; root: string | null; path: string[] }
+  | { kind: 'object'; members: Map<string, string>; unreadable: Set<string>; root: string | null; path: string[] }
   | { kind: 'array'; items: string[] }
   | { kind: 'function'; returns: string[] }
   | { kind: 'set'; items: string[] }
   | { kind: 'iterator'; items: string[] }
   | { kind: 'map'; entries: Array<[string, string]> }
+  /** A promise, by the value it resolves to. */
+  | { kind: 'promise'; value: string | null }
+  /** A generator, by the values it yields. */
+  | { kind: 'generator'; items: string[] }
+  /** One of the object utilities, by its method name. */
+  | { kind: 'utility'; method: string }
+  /** A property descriptor, by the name of the property it describes. */
+  | { kind: 'descriptor'; name: string | null }
+  /** A value the analyser cannot place. */
+  | { kind: 'unknown' }
   | { kind: 'none' }
   | { kind: 'unreadable' };
 
@@ -1890,6 +1899,67 @@ function returnedExpressions(body: string): string[] {
 }
 
 /**
+ * The expressions a function body yields.
+ *
+ * A generator gives the values it yields to whoever asks for them, so the
+ * expressions it yields are the values it holds.
+ */
+function yieldedExpressions(body: string): string[] {
+  const yielded: string[] = [];
+  const text = withoutNestedFunctions(body);
+
+  for (const match of text.matchAll(/\byield\b/g)) {
+    let index = match.index + match[0].length;
+    let depth = 0;
+    let quote: string | null = null;
+    let expression = '';
+
+    while (index < text.length) {
+      const character = text[index] as string;
+
+      if (quote !== null) {
+        expression += character;
+        if (character === quote) quote = null;
+        index++;
+        continue;
+      }
+
+      if (character === '"' || character === "'" || character === '`') {
+        quote = character;
+        expression += character;
+        index++;
+        continue;
+      }
+
+      if (character === '(' || character === '[' || character === '{') {
+        depth++;
+        expression += character;
+        index++;
+        continue;
+      }
+
+      if (character === ')' || character === ']' || character === '}') {
+        if (depth === 0) break;
+        depth--;
+        expression += character;
+        index++;
+        continue;
+      }
+
+      if (depth === 0 && (character === ';' || character === '\n')) break;
+
+      expression += character;
+      index++;
+    }
+
+    const trimmed = expression.trim();
+    if (trimmed) yielded.push(trimmed);
+  }
+
+  return yielded;
+}
+
+/**
  * The body of a function whose head ends at `from`.
  *
  * A body with braces is read to its closing brace; an arrow with an
@@ -1924,31 +1994,73 @@ function trimBlockBraces(expression: string): string {
   return text;
 }
 
+/** The members a class body declares. */
+interface ClassMembers {
+  /** The members the class holds, by name. */
+  members: Map<string, string>;
+  /** The members the class holds that the analyser cannot read. */
+  unreadable: Set<string>;
+}
+
 /**
- * The fields a class body declares.
+ * The members a class body declares.
  *
- * A field holds the expression it is given, and a constructor that assigns
- * `this.name` gives the instance the same field.
+ * A field holds the expression it is given, a constructor that assigns
+ * `this.name` gives the instance the same field, a **static** field is a
+ * member of the class itself and a getter holds the expression it returns. A
+ * setter is a member the analyser cannot read: the class holds it, but the
+ * value it holds comes from the caller.
  */
-function classFields(body: string): Map<string, string> {
-  const fields = new Map<string, string>();
+function classMembers(body: string): ClassMembers {
+  const members = new Map<string, string>();
+  const unreadable = new Set<string>();
 
   for (const match of body.matchAll(/\bthis\s*\.\s*([A-Za-z_$][\w$]*)\s*=(?![=><])([^;\n]+)/g)) {
     const name = match[1] ?? '';
     const expression = trimBlockBraces(match[2] ?? '');
     if (!name || !expression) continue;
-    fields.set(name.toLowerCase(), expression);
+    members.set(name.toLowerCase(), expression);
   }
 
   for (const match of body.matchAll(/(?:^|[;{}\n])\s*([A-Za-z_$][\w$]*)\s*=(?![=><])([^;\n]+)/g)) {
     const name = match[1] ?? '';
     const expression = trimBlockBraces(match[2] ?? '');
     if (!name || !expression) continue;
-    if (fields.has(name.toLowerCase())) continue;
-    fields.set(name.toLowerCase(), expression);
+    if (members.has(name.toLowerCase())) continue;
+    members.set(name.toLowerCase(), expression);
   }
 
-  return fields;
+  // A static field is a member of the class itself: `static el = element`.
+  for (const match of body.matchAll(/\bstatic\s+([A-Za-z_$][\w$]*)\s*=(?![=><])([^;\n]+)/g)) {
+    const name = match[1] ?? '';
+    const expression = trimBlockBraces(match[2] ?? '');
+    if (!name || !expression) continue;
+    members.set(name.toLowerCase(), expression);
+  }
+
+  // A getter holds the expression it returns.
+  for (const match of body.matchAll(/\bget\s+([A-Za-z_$][\w$]*)\s*\(\s*\)\s*\{([\s\S]*?)\}/g)) {
+    const name = match[1] ?? '';
+    const returned = returnedExpressions(match[2] ?? '');
+    if (!name || returned.length === 0) continue;
+    members.set(name.toLowerCase(), returned[0] as string);
+  }
+
+  // A setter is a member the analyser cannot read.
+  for (const match of body.matchAll(/\bset\s+([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const name = match[1] ?? '';
+    if (name) unreadable.add(name.toLowerCase());
+  }
+
+  return { members, unreadable };
+}
+
+/** The members an object literal holds. */
+interface LiteralMembers {
+  /** The members the literal holds, by name. */
+  members: Map<string, string>;
+  /** The members the literal holds that the analyser cannot read. */
+  unreadable: Set<string>;
 }
 
 /**
@@ -1956,15 +2068,17 @@ function classFields(body: string): Map<string, string> {
  *
  * A getter holds the expression it returns, a shorthand member holds the
  * variable of the same name and a spread makes the literal unreadable: the
- * analyser cannot tell what it holds.
+ * analyser cannot tell what it holds. A method is a member the analyser
+ * cannot read as a value: it holds a function, not a value.
  */
-function literalMembers(text: string): Map<string, string> | null {
+function literalMembers(text: string): LiteralMembers | null {
   const trimmed = text.trim();
   if (!trimmed.startsWith('{')) return null;
   const end = matchingBracket(trimmed);
   if (end === -1) return null;
 
   const members = new Map<string, string>();
+  const unreadable = new Set<string>();
   for (const part of splitTopLevel(trimmed.slice(1, end))) {
     const entry = part.trim();
     if (entry === '') continue;
@@ -1993,13 +2107,20 @@ function literalMembers(text: string): Map<string, string> | null {
       continue;
     }
 
+    // A method holds a function, not a value the analyser can place.
+    const method = /^([A-Za-z_$][\w$]*)\s*\([^()]*\)\s*\{[\s\S]*\}$/.exec(entry);
+    if (method) {
+      unreadable.add((method[1] ?? '').toLowerCase());
+      continue;
+    }
+
     // A shorthand member holds the variable of the same name.
     const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(entry);
     if (!shorthand) return null;
     members.set((shorthand[1] ?? '').toLowerCase(), shorthand[1] ?? '');
   }
 
-  return members;
+  return { members, unreadable };
 }
 
 /**
@@ -2187,7 +2308,10 @@ class ElementValues {
   private readonly returns = new Map<string, string[]>();
 
   /** The fields every class declares. */
-  private readonly classes = new Map<string, Map<string, string>>();
+  private readonly classes = new Map<string, ClassMembers>();
+
+  /** The values every generator yields. */
+  private readonly generators = new Map<string, string[]>();
 
   /** The iterable every for-of binding walks. */
   private readonly iterables = new Map<string, string>();
@@ -2195,11 +2319,11 @@ class ElementValues {
   /** The items every array is given. */
   private readonly pushed = new Map<string, string[]>();
 
-  /** The element every name holds, when the name holds an element. */
-  private readonly reachOf: (name: string) => ElementReach | null;
+  /** The bindings the resolver reads the elements and the call sites from. */
+  private readonly bindings: ElementBindings;
 
-  constructor(content: string, reachOf: (name: string) => ElementReach | null) {
-    this.reachOf = reachOf;
+  constructor(content: string, bindings: ElementBindings) {
+    this.bindings = bindings;
 
     // The parameter lists the script declares.
     const parameterLists = parameterListRanges(content);
@@ -2291,6 +2415,12 @@ class ElementValues {
       // The head of the function ends with the brace that opens its body.
       const body = functionBody(content, match.index + match[0].length - 1);
       if (body === null) continue;
+      // A generator yields the values it gives: the value it holds is the
+      // generator, not the value it yields.
+      if (match[0].includes('*')) {
+        this.generators.set(name, yieldedExpressions(body));
+        continue;
+      }
       this.returns.set(name, returnedExpressions(body));
     }
 
@@ -2312,7 +2442,7 @@ class ElementValues {
       const open = match.index + match[0].length - 1;
       const end = matchingBracket(content.slice(open));
       if (end === -1) continue;
-      this.classes.set(name, classFields(content.slice(open + 1, open + end)));
+      this.classes.set(name, classMembers(content.slice(open + 1, open + end)));
     }
   }
 
@@ -2343,17 +2473,78 @@ class ElementValues {
     return value;
   }
 
-  /** The value that covers several values. */
+  /**
+   * The value that covers several values.
+   *
+   * A holder the analyser cannot place wins over every other value: the write
+   * through it may reach the patched element. An element wins over a value
+   * that is another value, and a utility keeps its method.
+   */
   private merge(values: ElementValue[]): ElementValue {
+    if (values.length === 0) return { kind: 'none' };
+    if (values.length === 1) return values[0] as ElementValue;
+
     let reach: ElementReach | null = null;
     let found = false;
+    let utility: string | null = null;
+    let unknown = false;
+    let object: Extract<ElementValue, { kind: 'object' }> | null = null;
+    let array: string[] | null = null;
+    let set: string[] | null = null;
+    let map: Array<[string, string]> | null = null;
+
     for (const value of values) {
       if (value.kind === 'unreadable') return { kind: 'unreadable' };
-      if (value.kind !== 'element') continue;
-      found = true;
-      reach = mergeReach(reach, value.reach);
+      if (value.kind === 'unknown') {
+        unknown = true;
+        continue;
+      }
+      if (value.kind === 'utility') {
+        utility = utility ?? value.method;
+        continue;
+      }
+      if (value.kind === 'element') {
+        found = true;
+        reach = mergeReach(reach, value.reach);
+        continue;
+      }
+      if (value.kind === 'object') {
+        if (!object) {
+          object = value;
+          continue;
+        }
+        // Two objects hold the members of both.
+        const members = new Map(object.members);
+        for (const [name, expression] of value.members) members.set(name, expression);
+        const unreadable = new Set(object.unreadable);
+        for (const name of value.unreadable) unreadable.add(name);
+        object = { ...value, members, unreadable };
+        continue;
+      }
+      if (value.kind === 'array') {
+        array = [...(array ?? []), ...value.items];
+        continue;
+      }
+      if (value.kind === 'set') {
+        set = [...(set ?? []), ...value.items];
+        continue;
+      }
+      if (value.kind === 'map') {
+        map = [...(map ?? []), ...value.entries];
+        continue;
+      }
+      // Every other value is another value.
     }
+
+    // A holder the analyser cannot place wins: the write through it may reach
+    // the patched element.
+    if (unknown) return { kind: 'unknown' };
     if (found) return { kind: 'element', reach };
+    if (utility) return { kind: 'utility', method: utility };
+    if (object) return object;
+    if (array) return { kind: 'array', items: array };
+    if (set) return { kind: 'set', items: set };
+    if (map) return { kind: 'map', entries: map };
     return { kind: 'none' };
   }
 
@@ -2392,9 +2583,15 @@ class ElementValues {
 
     // An object literal holds its members.
     if (trimmed.startsWith('{')) {
-      const members = literalMembers(trimmed);
-      if (!members) return { kind: 'unreadable' };
-      return { kind: 'object', members, root: null, path: [] };
+      const literal = literalMembers(trimmed);
+      if (!literal) return { kind: 'unreadable' };
+      return {
+        kind: 'object',
+        members: literal.members,
+        unreadable: literal.unreadable,
+        root: null,
+        path: [],
+      };
     }
 
     // A name holds what it was given.
@@ -2444,15 +2641,28 @@ class ElementValues {
     }
 
     // A class gives an instance its fields.
-    const fields = this.classes.get(name);
-    if (fields) return { kind: 'object', members: new Map(fields), root: null, path: [] };
+    const declared = this.classes.get(name);
+    if (declared) {
+      return {
+        kind: 'object',
+        members: new Map(declared.members),
+        unreadable: new Set(declared.unreadable),
+        root: null,
+        path: [],
+      };
+    }
+
+    // A promise resolves to the value it is given.
+    if (lower === 'promise') return { kind: 'promise', value: null };
 
     // A DOM element.
     if (/^(?:html[a-z]*)?element$/.test(lower) || lower === 'fragment' || lower === 'text') {
       return { kind: 'element', reach: unknownReach() };
     }
 
-    return { kind: 'unreadable' };
+    // A constructor the analyser cannot read holds another value: the
+    // instance is not the patched element.
+    return { kind: 'none' };
   }
 
   /** The arguments a `new` expression is given. */
@@ -2502,7 +2712,7 @@ class ElementValues {
   /** What a name holds. */
   private resolveName(name: string, depth: number): ElementValue {
     // A name that holds an element holds the patched element.
-    const reach = this.reachOf(name);
+    const reach = this.bindings.elements.get(name) ?? null;
     if (reach !== null) return { kind: 'element', reach };
 
     const lower = name.toLowerCase();
@@ -2510,12 +2720,35 @@ class ElementValues {
     if (lower === 'reflect') return { kind: 'reflect' };
     // The document holds the elements its selection calls name.
     if (lower === 'document') return { kind: 'document' };
+    // The promise holds the value it resolves to.
+    if (lower === 'promise') return { kind: 'promise', value: null };
+    // The global object holds the constructor: `window.Object`.
+    if (OBJECT_SCOPE_NAMES.has(lower)) {
+      return {
+        kind: 'object',
+        members: new Map([['object', 'Object']]),
+        unreadable: new Set(),
+        root: null,
+        path: [],
+      };
+    }
 
-    // A variable holds the expression it was assigned.
+    // The expressions the call sites bind the name to, and the expression the
+    // name was assigned. A parameter with a default holds the default when no
+    // call site passes one, so both are read.
+    const bound = this.bindings.expressions.get(name);
     const expression = this.expressions.get(name);
-    if (expression !== undefined) {
-      const value = this.withRoot(this.resolve(expression, depth + 1), name, []);
-      return this.withPushed(name, value);
+    // A name the script binds somewhere but the analyser could not place is an
+    // unknown holder: the write through it may reach the patched element, so
+    // it wins over every other value the name holds.
+    const unknown = this.bindings.unknown.has(name);
+    if (bound || expression !== undefined || unknown) {
+      const values = bound ? bound.map(text => this.resolve(text, depth + 1)) : [];
+      if (expression !== undefined) {
+        values.push(this.withPushed(name, this.withRoot(this.resolve(expression, depth + 1), name, [])));
+      }
+      if (unknown) values.push({ kind: 'unknown' });
+      return this.merge(values);
     }
 
     // A name bound by a for-of loop holds an item of the iterable.
@@ -2533,10 +2766,20 @@ class ElementValues {
     const returns = this.returns.get(name);
     if (returns !== undefined) return { kind: 'function', returns };
 
-    // A class holds the fields it declares.
-    const fields = this.classes.get(name);
-    if (fields !== undefined) {
-      return { kind: 'object', members: new Map(fields), root: null, path: [] };
+    // A generator holds the values it yields.
+    const yields = this.generators.get(name);
+    if (yields !== undefined) return { kind: 'generator', items: yields };
+
+    // A class holds the members it declares.
+    const declared = this.classes.get(name);
+    if (declared !== undefined) {
+      return {
+        kind: 'object',
+        members: new Map(declared.members),
+        unreadable: new Set(declared.unreadable),
+        root: null,
+        path: [],
+      };
     }
 
     // A name the analyser cannot relate to the patched element holds another
@@ -2547,7 +2790,13 @@ class ElementValues {
   /** The object a value belongs to, when the value is an object. */
   private withRoot(value: ElementValue, root: string, path: string[]): ElementValue {
     if (value.kind !== 'object') return value;
-    return { kind: 'object', members: value.members, root, path };
+    return {
+      kind: 'object',
+      members: value.members,
+      unreadable: value.unreadable,
+      root,
+      path,
+    };
   }
 
   /**
@@ -2575,7 +2824,13 @@ class ElementValues {
       if (value.kind === 'function') {
         return this.merge(value.returns.map(expression => this.resolve(expression, depth + 1)));
       }
+      // A generator call creates the generator: the values it yields come
+      // out of it, one at a time.
+      if (value.kind === 'generator') return value;
       if (value.kind === 'unreadable') return value;
+      // A holder the analyser cannot place stays unknown: the write through
+      // it may reach the patched element.
+      if (value.kind === 'unknown') return value;
       return { kind: 'none' };
     }
 
@@ -2584,6 +2839,12 @@ class ElementValues {
 
   /** What a member of a value holds. */
   private applyMember(value: ElementValue, name: string | null, depth: number): ElementValue {
+    // A holder the analyser cannot place: every member of it is unknown.
+    if (value.kind === 'unknown') return value;
+
+    // A value that is another value: every member of it is another value.
+    if (value.kind === 'none') return value;
+
     if (name === null) return { kind: 'unreadable' };
 
     if (value.kind === 'unreadable') return value;
@@ -2600,7 +2861,36 @@ class ElementValues {
       return { kind: 'none' };
     }
 
+    // The constructor holds the object utilities.
+    if (value.kind === 'namespace') {
+      if (!OBJECT_UTILITY_METHODS.has(name)) return { kind: 'none' };
+      return { kind: 'utility', method: name };
+    }
+
+    // A utility holds itself: a bound utility is the utility it binds.
+    if (value.kind === 'utility') {
+      if (name === 'bind' || name === 'call' || name === 'apply') return value;
+      return { kind: 'none' };
+    }
+
+    // The value of a descriptor is the property it describes.
+    if (value.kind === 'descriptor') {
+      if (name !== 'value') return { kind: 'none' };
+      if (value.name === null) return { kind: 'unknown' };
+      if (!OBJECT_UTILITY_METHODS.has(value.name)) return { kind: 'none' };
+      return { kind: 'utility', method: value.name };
+    }
+
+    // A promise holds the value it resolves to.
+    if (value.kind === 'promise') {
+      if (name === 'then' || name === 'catch' || name === 'finally') return value;
+      return { kind: 'none' };
+    }
+
     if (value.kind === 'object') {
+      // A member the holder cannot read is an unknown holder: the write
+      // through it may reach the patched element.
+      if (value.unreadable.has(name)) return { kind: 'unknown' };
       const assigned = this.assignedMember(value, name);
       const held = assigned ?? value.members.get(name);
       if (held === undefined) {
@@ -2610,6 +2900,7 @@ class ElementValues {
           return {
             kind: 'object',
             members: new Map(),
+            unreadable: new Set(),
             root: value.root,
             path: [...value.path, name],
           };
@@ -2621,6 +2912,7 @@ class ElementValues {
         return {
           kind: 'object',
           members: resolved.members,
+          unreadable: resolved.unreadable,
           root: value.root,
           path: [...value.path, name],
         };
@@ -2652,18 +2944,54 @@ class ElementValues {
   ): ElementValue {
     if (value.kind === 'unreadable') return value;
 
+    // A holder the analyser cannot place: the call through it may reach the
+    // patched element, so it stays unknown.
+    if (value.kind === 'unknown') return value;
+
+    // A value that is another value: the call through it reaches another
+    // value.
+    if (value.kind === 'none') return value;
+
     // The global `Object`.
     if (value.kind === 'namespace') {
       if (name === 'assign') return this.assigned(args, depth);
       if (name === 'values') return this.objectValues(args, depth);
       if (name === 'entries') return this.objectEntries(args, depth);
       if (name === 'keys') return this.objectKeys(args, depth);
+      if (name === 'getownpropertydescriptor') return this.descriptor(args, depth);
       return { kind: 'none' };
     }
 
     // The global `Reflect`.
     if (value.kind === 'reflect') {
       if (name === 'get') return this.reflected(args, depth);
+      return { kind: 'none' };
+    }
+
+    // A utility called through `call` or `apply` is the utility itself.
+    if (value.kind === 'utility') {
+      if (name === 'call' || name === 'apply') return value;
+      return { kind: 'none' };
+    }
+
+    // A promise resolves to the value it is given.
+    if (value.kind === 'promise') {
+      if (name === 'resolve') {
+        const argument = args[0];
+        return { kind: 'promise', value: argument === undefined ? null : argument };
+      }
+      if (name === 'then' || name === 'catch' || name === 'finally') return value;
+      return { kind: 'none' };
+    }
+
+    // A generator gives its first yielded value to `next`.
+    if (value.kind === 'generator') {
+      if (name === 'next') {
+        const members = new Map<string, string>();
+        const first = value.items[0];
+        if (first !== undefined) members.set('value', first);
+        return { kind: 'object', members, unreadable: new Set(), root: null, path: [] };
+      }
       return { kind: 'none' };
     }
 
@@ -2689,7 +3017,7 @@ class ElementValues {
         const members = new Map<string, string>();
         const first = value.items[0];
         if (first !== undefined) members.set('value', first);
-        return { kind: 'object', members, root: null, path: [] };
+        return { kind: 'object', members, unreadable: new Set(), root: null, path: [] };
       }
       return { kind: 'none' };
     }
@@ -2753,7 +3081,7 @@ class ElementValues {
       if (value.kind !== 'object') continue;
       for (const [name, expression] of value.members) members.set(name, expression);
     }
-    return { kind: 'object', members, root: null, path: [] };
+    return { kind: 'object', members, unreadable: new Set(), root: null, path: [] };
   }
 
   /** What `Object.values` holds. */
@@ -2792,16 +3120,37 @@ class ElementValues {
   /** What `Reflect.get` holds. */
   private reflected(args: string[], depth: number): ElementValue {
     const target = args[0] ? this.resolve(args[0], depth + 1) : ({ kind: 'none' } as ElementValue);
-    if (target.kind !== 'object') {
-      if (target.kind === 'unreadable') return target;
-      return { kind: 'none' };
-    }
     const key = args[1] ?? '';
     const name = resolveStringExpression(key.trim());
     if (name === null) return { kind: 'unreadable' };
+
+    // `Reflect.get(Object, 'assign')` reads the utility the constructor holds.
+    if (target.kind === 'namespace') {
+      if (!OBJECT_UTILITY_METHODS.has(name.toLowerCase())) return { kind: 'none' };
+      return { kind: 'utility', method: name.toLowerCase() };
+    }
+
+    if (target.kind !== 'object') {
+      if (target.kind === 'unreadable') return target;
+      if (target.kind === 'unknown') return target;
+      return { kind: 'none' };
+    }
     const held = target.members.get(name.toLowerCase());
-    if (held === undefined) return { kind: 'none' };
+    if (held === undefined) {
+      if (target.unreadable.has(name.toLowerCase())) return { kind: 'unknown' };
+      return { kind: 'none' };
+    }
     return this.resolve(held, depth + 1);
+  }
+
+  /** What `Object.getOwnPropertyDescriptor` holds. */
+  private descriptor(args: string[], depth: number): ElementValue {
+    const target = args[0] ? this.resolve(args[0], depth + 1) : ({ kind: 'none' } as ElementValue);
+    if (target.kind === 'unreadable') return target;
+    if (target.kind === 'unknown') return target;
+    if (target.kind !== 'namespace') return { kind: 'none' };
+    const name = args[1] ? resolveStringExpression(args[1].trim()) : null;
+    return { kind: 'descriptor', name: name === null ? null : name.toLowerCase() };
   }
 
   /** The member a name was given at a path. */
@@ -2940,6 +3289,9 @@ function chainObject(receiver: string, bindings: ElementBindings): ChainObject {
   if (value.kind === 'element') return { kind: 'element', reach: value.reach };
   if (value.kind === 'document') return { kind: 'document', reach: null };
   if (value.kind === 'unreadable') return { kind: 'unreadable', reach: null };
+  // A holder the analyser cannot place may be the patched element: the write
+  // fails closed on the dangerous surface.
+  if (value.kind === 'unknown') return { kind: 'unknown', reach: null };
   return { kind: 'other', reach: null };
 }
 
@@ -2951,6 +3303,10 @@ interface ElementBindings {
   bound: Map<string, BoundMethod>;
   /** The variables that hold an array of elements. */
   arrays: Map<string, string[]>;
+  /** The expressions a name holds at the call sites it is passed at. */
+  expressions: Map<string, string[]>;
+  /** The names whose value the analyser could not place. */
+  unknown: Set<string>;
   /** The values the script holds, by the holders they arrive through. */
   values: ElementValues;
 }
@@ -2969,10 +3325,6 @@ const VARIABLE_ASSIGNMENT_PATTERN =
 /** A variable destructured from an expression. */
 const DESTRUCTURING_PATTERN =
   /\b(?:const|let|var)\s*\{([^}]*)\}\s*=(?!=)\s*([^;\n]+)/g;
-
-/** A member assigned on a variable, such as `namespace.assign = Object.assign`. */
-const MEMBER_ASSIGNMENT_PATTERN =
-  /\b([A-Za-z_$][\w$]*)\s*\.\s*([A-Za-z_$][\w$]*)\s*=(?!=)\s*([^;\n]+)/g;
 
 /** A chain the analyser reads, with the calls it may hold. */
 const CHAIN_SOURCE = `[A-Za-z_$][\\w$]*(?:${MEMBER_ACCESS_SOURCE}|\\s*\\([^()\\n]*\\))*`;
@@ -3075,21 +3427,250 @@ function parameterListRanges(content: string): Array<[number, number]> {
   return ranges;
 }
 
-/** The functions the script declares, and the parameters they declare. */
-function functionParameters(content: string): Map<string, string[]> {
-  const functions = new Map<string, string[]>();
+/** A function the script holds. */
+interface ScriptFunction {
+  /** The parameters the function declares. */
+  parameters: string[];
+  /** The body of the function. */
+  body: string;
+}
+
+/**
+ * The function a text holds, when it is a function expression.
+ *
+ * A function expression is a function the script writes where a value is
+ * expected: `(function (e) { … })`, `((e) => …)` or `(e => …)`.
+ */
+function functionExpression(text: string): ScriptFunction | null {
+  const trimmed = text.trim();
+
+  // `function name(parameters) { body }` and `function (parameters) { body }`.
+  const declaration =
+    /^(?:async\s+)?function\s*\*?\s*(?:[A-Za-z_$][\w$]*\s*)?\(([^)]*)\)\s*\{/.exec(trimmed);
+  if (declaration) {
+    const open = trimmed.indexOf('{', declaration.index + declaration[0].length - 1);
+    const end = matchingBracket(trimmed.slice(open));
+    if (end === -1) return null;
+    return {
+      parameters: parameterNames(declaration[1] ?? ''),
+      body: trimmed.slice(open + 1, open + end),
+    };
+  }
+
+  // `(parameters) => body` and `parameter => body`.
+  const arrow = /^(?:\(([^)]*)\)|([A-Za-z_$][\w$]*))\s*=>\s*([\s\S]+)$/.exec(trimmed);
+  if (!arrow) return null;
+  const parameters = parameterNames(arrow[1] ?? arrow[2] ?? '');
+  const body = (arrow[3] ?? '').trim();
+  if (!body.startsWith('{')) return { parameters, body };
+  const end = matchingBracket(body);
+  if (end === -1) return null;
+  return { parameters, body: body.slice(1, end) };
+}
+
+/** The methods an object literal holds. */
+function literalMethods(text: string): Map<string, ScriptFunction> {
+  const methods = new Map<string, ScriptFunction>();
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{')) return methods;
+  const end = matchingBracket(trimmed);
+  if (end === -1) return methods;
+
+  for (const part of splitTopLevel(trimmed.slice(1, end))) {
+    const entry = part.trim();
+    const method = /^([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*\{/.exec(entry);
+    if (!method) continue;
+    const open = entry.indexOf('{', method.index + method[0].length - 1);
+    const close = matchingBracket(entry.slice(open));
+    if (close === -1) continue;
+    methods.set((method[1] ?? '').toLowerCase(), {
+      parameters: parameterNames(method[2] ?? ''),
+      body: entry.slice(open + 1, open + close),
+    });
+  }
+
+  return methods;
+}
+
+/** The methods a class body declares. */
+function classMethods(body: string): Map<string, ScriptFunction> {
+  const methods = new Map<string, ScriptFunction>();
+
+  for (const match of body.matchAll(/(?:^|[;{}\n])\s*(?:static\s+|async\s+)*([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*\{/g)) {
+    const name = match[1] ?? '';
+    if (!name) continue;
+    const open = body.indexOf('{', match.index + match[0].length - 1);
+    const end = matchingBracket(body.slice(open));
+    if (end === -1) continue;
+    methods.set(name.toLowerCase(), {
+      parameters: parameterNames(match[2] ?? ''),
+      body: body.slice(open + 1, open + end),
+    });
+  }
+
+  return methods;
+}
+
+/**
+ * The functions the script holds.
+ *
+ * A function is held by a name (`function f(…)`, `const f = function (…)`), by
+ * a member of an object literal (`const o = { rm(…) }`), by a method of a
+ * class (`class C { rm(…) }`) or written where a value is expected
+ * (`(function (e) { … })(img)`). The resolver reads the function a callee
+ * holds, so a call site binds the parameters of the function it calls.
+ */
+class ScriptFunctions {
+  /** The function every name holds. */
+  private readonly functions = new Map<string, ScriptFunction>();
+
+  /** The object literal every name holds. */
+  private readonly literals = new Map<string, string>();
+
+  /** The methods every class holds. */
+  private readonly classes = new Map<string, Map<string, ScriptFunction>>();
+
+  constructor(content: string) {
+    for (const match of content.matchAll(FUNCTION_DECLARATION_PATTERN)) {
+      const name = match[1] ?? '';
+      if (!name || this.functions.has(name)) continue;
+      const body = functionBody(content, match.index + match[0].length - 1);
+      if (body === null) continue;
+      this.functions.set(name, { parameters: parameterNames(match[2] ?? ''), body });
+    }
+
+    for (const match of content.matchAll(FUNCTION_ASSIGNMENT_PATTERN)) {
+      const name = match[1] ?? '';
+      if (!name || this.functions.has(name)) continue;
+      const body = functionBody(content, match.index + match[0].length);
+      if (body === null) continue;
+      this.functions.set(name, {
+        parameters: parameterNames(match[2] ?? match[3] ?? match[4] ?? ''),
+        body,
+      });
+    }
+
+    for (const match of content.matchAll(VARIABLE_ASSIGNMENT_PATTERN)) {
+      const name = match[1] ?? '';
+      const expression = (match[2] ?? '').trim();
+      if (!name || !expression.startsWith('{')) continue;
+      this.literals.set(name, expression);
+    }
+
+    for (const match of content.matchAll(CLASS_PATTERN)) {
+      const name = match[1] ?? '';
+      if (!name) continue;
+      const open = match.index + match[0].length - 1;
+      const end = matchingBracket(content.slice(open));
+      if (end === -1) continue;
+      this.classes.set(name, classMethods(content.slice(open + 1, open + end)));
+    }
+  }
+
+  /** The function a callee holds. */
+  resolve(callee: string): ScriptFunction | null {
+    const trimmed = callee.trim();
+    if (!trimmed) return null;
+
+    // A group: `(function (e) { … })` or a grouped expression.
+    if (trimmed.startsWith('(')) {
+      const end = matchingBracket(trimmed);
+      if (end === -1) return null;
+      const inner = trimmed.slice(1, end);
+      const expression = functionExpression(inner);
+      if (expression) return expression;
+      return this.resolve(inner);
+    }
+
+    // A member: the method of an object literal or of a class.
+    const split = splitMember(trimmed);
+    if (split.receiver !== null && split.member !== null) {
+      const method = split.member.toLowerCase();
+      const receiver = split.receiver.trim();
+
+      // The method of an instance of a class: `new C().rm`.
+      const instance = /^new\s+([A-Za-z_$][\w$]*)\s*\(\s*\)$/.exec(receiver);
+      if (instance) {
+        return this.classes.get(instance[1] as string)?.get(method) ?? null;
+      }
+
+      // The method of a class: `C.rm`.
+      const declared = this.classes.get(receiver);
+      if (declared) return declared.get(method) ?? null;
+
+      // The method of an object literal: `o.rm`.
+      const literal = this.literals.get(receiver);
+      if (literal !== undefined) return literalMethods(literal).get(method) ?? null;
+
+      return null;
+    }
+
+    // A plain name: a function the script declares.
+    if (/^[A-Za-z_$][\w$]*$/.test(trimmed)) return this.functions.get(trimmed) ?? null;
+
+    return null;
+  }
+}
+
+/**
+ * The text of a call, with the `new` keyword it may carry.
+ *
+ * A constructor call is written `new Map(…)`, but the pattern that finds the
+ * call starts at the name, so the keyword is recovered from the source.
+ */
+function withNewKeyword(content: string, index: number, text: string): string {
+  if (/\bnew\s+$/.test(content.slice(Math.max(0, index - 8), index))) return `new ${text}`;
+  return text;
+}
+
+/**
+ * The value a call site passes to a parameter.
+ *
+ * The parameter holds the element the argument holds, another value, or a
+ * value the analyser cannot place. A parameter the analyser cannot place is
+ * an unknown holder: the write through it may reach the patched element, so
+ * it fails closed.
+ */
+function bindParameter(
+  parameter: string,
+  argument: string,
+  bindings: ElementBindings
+): boolean {
+  // A parameter the call site passes itself holds what the parameter held:
+  // the declaration is not a call.
+  if (argument === parameter) return false;
+  // A call site that passes no argument binds nothing.
+  if (argument.trim() === '') return false;
+  const value = bindings.values.resolve(argument);
+  if (value.kind === 'unknown' || value.kind === 'unreadable') {
+    if (bindings.unknown.has(parameter)) return false;
+    bindings.unknown.add(parameter);
+    return true;
+  }
+  const expressions = bindings.expressions.get(parameter) ?? [];
+  if (expressions.includes(argument)) return false;
+  expressions.push(argument);
+  bindings.expressions.set(parameter, expressions);
+  return true;
+}
+
+/**
+ * The ranges the heads of the function declarations cover.
+ *
+ * A declaration is not a call: the parameter list it writes is the list the
+ * function declares, not an argument list a call site passes.
+ */
+function functionDeclarationRanges(content: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
 
   for (const match of content.matchAll(FUNCTION_DECLARATION_PATTERN)) {
-    const name = match[1] ?? '';
-    if (name) functions.set(name, parameterNames(match[2] ?? ''));
-  }
-  for (const match of content.matchAll(FUNCTION_ASSIGNMENT_PATTERN)) {
-    const name = match[1] ?? '';
-    if (!name || functions.has(name)) continue;
-    functions.set(name, parameterNames(match[2] ?? match[3] ?? match[4] ?? ''));
+    const open = content.indexOf('(', match.index);
+    const close = content.indexOf(')', open);
+    if (open === -1 || close === -1) continue;
+    ranges.push([match.index, close]);
   }
 
-  return functions;
+  return ranges;
 }
 
 /**
@@ -3105,11 +3686,16 @@ function elementBindings(content: string): ElementBindings {
     elements,
     bound: new Map(),
     arrays: new Map(),
-    // The resolver reads the elements the bindings hold, so it follows the
-    // bindings as they are found.
-    values: new ElementValues(content, name => elements.get(name) ?? null),
+    /** The expressions every name holds at a call site. */
+    expressions: new Map(),
+    /** The names whose value the analyser could not place. */
+    unknown: new Set(),
+    // The resolver reads the elements and the call sites the bindings hold,
+    // so it follows the bindings as they are found.
+    values: undefined as unknown as ElementValues,
   };
-  const functions = functionParameters(content);
+  bindings.values = new ElementValues(content, bindings);
+  const scriptFunctions = new ScriptFunctions(content);
 
   // A variable that holds an array of elements.
   for (const match of content.matchAll(VARIABLE_ASSIGNMENT_PATTERN)) {
@@ -3125,33 +3711,78 @@ function elementBindings(content: string): ElementBindings {
   for (let round = 0; round < 3; round++) {
     let changed = false;
 
-    // The parameter of a callback over a collection of elements is an element.
+    // The parameter of a callback over a collection is the item the
+    // collection holds.
     for (const match of content.matchAll(ITERATION_CALLBACK_PATTERN)) {
       const parameter = match[2] ?? match[3] ?? match[4] ?? '';
-      if (!parameter || bindings.elements.has(parameter)) continue;
-      const reach = expressionReach(match[1] ?? '', bindings);
-      if (!reach) continue;
-      bindings.elements.set(parameter, reach);
-      changed = true;
+      if (!parameter) continue;
+      const receiver = withNewKeyword(content, match.index, match[1] ?? '');
+      const value = bindings.values.resolve(receiver);
+
+      if (value.kind === 'array' || value.kind === 'set') {
+        for (const item of value.items) {
+          changed = bindParameter(parameter, item, bindings) || changed;
+        }
+        continue;
+      }
+      if (value.kind === 'map') {
+        // The callback of a map receives the value first.
+        for (const [, entry] of value.entries) {
+          changed = bindParameter(parameter, entry, bindings) || changed;
+        }
+        continue;
+      }
+      if (value.kind === 'element') {
+        changed = bindParameter(parameter, receiver, bindings) || changed;
+        continue;
+      }
+      if (value.kind === 'unreadable' || value.kind === 'unknown') {
+        // The collection cannot be read: the parameter may be the patched
+        // element, so it fails closed.
+        if (!bindings.unknown.has(parameter)) {
+          bindings.unknown.add(parameter);
+          changed = true;
+        }
+      }
     }
 
-    // The parameter of a function is the element the call site passes.
-    for (const match of content.matchAll(METHOD_CALL_PATTERN)) {
-      const callee = (match[1] ?? '').trim();
-      if (!/^[A-Za-z_$][\w$]*$/.test(callee)) continue;
-      const parameters = functions.get(callee);
-      if (!parameters) continue;
-      const args = readCallArguments(content, match.index + match[0].length) ?? [];
-      for (let index = 0; index < parameters.length; index++) {
-        const parameter = parameters[index] as string;
+    // The parameter of a function is the value the call site passes.
+    const declarations = functionDeclarationRanges(content);
+    for (const call of scriptCalls(content)) {
+      // A declaration is not a call: the parameter list it writes is the list
+      // the function declares, not an argument list a call site passes.
+      if (declarations.some(([open, close]) => call.index >= open && call.index <= close)) continue;
+      const fn = scriptFunctions.resolve(call.callee);
+      if (!fn) continue;
+      const args = call.args ?? [];
+      for (let index = 0; index < fn.parameters.length; index++) {
+        const parameter = fn.parameters[index] as string;
         const argument = args[index];
         if (argument === undefined) continue;
-        if (bindings.elements.has(parameter)) continue;
-        const reach = expressionReach(argument, bindings);
-        if (!reach) continue;
-        bindings.elements.set(parameter, reach);
-        changed = true;
+        changed = bindParameter(parameter, argument, bindings) || changed;
       }
+    }
+
+    // The parameter of a promise callback is the value the promise resolves
+    // to.
+    for (const call of scriptCalls(content)) {
+      if (call.receiver === null) continue;
+      const value = bindings.values.resolve(call.receiver);
+      if (value.kind !== 'promise') continue;
+      const argument = (call.args ?? [])[0];
+      if (argument === undefined) continue;
+      const fn = functionExpression(argument) ?? scriptFunctions.resolve(argument);
+      if (!fn || fn.parameters.length === 0) continue;
+      const parameter = fn.parameters[0] as string;
+      if (value.value === null) {
+        // The promise resolves to a value the analyser cannot place.
+        if (!bindings.unknown.has(parameter)) {
+          bindings.unknown.add(parameter);
+          changed = true;
+        }
+        continue;
+      }
+      changed = bindParameter(parameter, value.value, bindings) || changed;
     }
 
     for (const match of content.matchAll(VARIABLE_ASSIGNMENT_PATTERN)) {
@@ -3352,38 +3983,6 @@ const OBJECT_UTILITY_METHODS = new Set(['assign', 'defineproperty', 'defineprope
 /** The global names the `Object` constructor is reached through. */
 const OBJECT_SCOPE_NAMES = new Set(['window', 'globalthis', 'self']);
 
-/** What an expression holds. */
-type HeldValue =
-  /** The `Object` constructor. */
-  | { kind: 'constructor' }
-  /** One of the object utilities, by its method name. */
-  | { kind: 'utility'; method: string }
-  /** An object literal, by the members it holds. */
-  | { kind: 'literal'; members: Map<string, string> }
-  /** The reflective namespace. */
-  | { kind: 'reflect' }
-  /** A property descriptor, by the name of the property it describes. */
-  | { kind: 'descriptor'; name: string | null };
-
-/** What a chain holds: the value, or why it cannot be read. */
-type HeldResult = HeldValue | 'unreadable' | null;
-
-/** One member of a chain the resolver reads. */
-interface HeldMember {
-  /** The member name; null when the analyser cannot read it. */
-  name: string | null;
-  /** The arguments of the call that follows the member. */
-  args: string[] | null;
-}
-
-/** A chain the resolver reads: the expression it starts with and its members. */
-interface HeldChain {
-  /** The expression the chain starts with. */
-  head: string;
-  /** The members the chain reads. */
-  members: HeldMember[];
-}
-
 /**
  * The index of the bracket that closes the one the text starts with.
  *
@@ -3452,289 +4051,9 @@ function splitTopLevel(body: string): string[] {
   return parts;
 }
 
-/**
- * The members an object literal holds.
- *
- * A member the analyser cannot read — a spread, a computed key — makes the
- * literal unreadable: the analyser cannot tell what it holds.
- */
-function objectLiteralMembers(text: string): Map<string, string> | null {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith('{')) return null;
-  const end = matchingBracket(trimmed);
-  if (end === -1) return null;
 
-  const members = new Map<string, string>();
-  for (const part of splitTopLevel(trimmed.slice(1, end))) {
-    if (part.trim() === '') continue;
-    const entry = /^\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z_$][\w$]*))\s*:\s*([\s\S]+)$/.exec(part);
-    if (entry) {
-      const key = entry[1] ?? entry[2] ?? entry[3] ?? '';
-      members.set(key.toLowerCase(), (entry[4] ?? '').trim());
-      continue;
-    }
-    // A shorthand member holds the variable of the same name.
-    const shorthand = /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(part);
-    if (!shorthand) return null;
-    members.set((shorthand[1] ?? '').toLowerCase(), shorthand[1] ?? '');
-  }
-  return members;
-}
 
-/**
- * The members a chain reads after its head.
- *
- * A member the analyser cannot read is null: the member may be the utility,
- * so the write fails closed. A text that is not a member chain is null.
- */
-function chainMembers(text: string): HeldMember[] | null {
-  const members: HeldMember[] = [];
-  let index = 0;
-  while (index < text.length) {
-    const character = text[index] as string;
-    if (/\s/.test(character)) {
-      index++;
-      continue;
-    }
-    if (character === '?') {
-      index++;
-      while (index < text.length && /\s/.test(text[index] as string)) index++;
-      if (text[index] === '.') index++;
-      continue;
-    }
-    if (character === '.') {
-      index++;
-      while (index < text.length && /\s/.test(text[index] as string)) index++;
-      const member = /^[A-Za-z_$][\w$]*/.exec(text.slice(index));
-      if (!member) return null;
-      members.push({ name: member[0], args: null });
-      index += member[0].length;
-      continue;
-    }
-    if (character === '[') {
-      const end = text.indexOf(']', index);
-      if (end === -1) return null;
-      members.push({ name: resolveMemberName(text.slice(index + 1, end).trim()), args: null });
-      index = end + 1;
-      continue;
-    }
-    if (character === '(') {
-      // A call in the middle of a chain: `Object.assign.bind(Object)`.
-      const call = callSpan(text, index + 1);
-      if (!call) return null;
-      const last = members[members.length - 1];
-      if (last) last.args = call.args;
-      index = call.end;
-      continue;
-    }
-    // Anything else the resolver cannot read.
-    return null;
-  }
-  return members;
-}
 
-/**
- * The expression a chain starts with, and the members that follow it.
- *
- * A chain starts with an identifier, an object literal or a parenthesised
- * object literal; every member after it is a property name.
- */
-function heldChain(text: string): HeldChain | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-
-  // A parenthesised object literal: `({assign: Object.assign}).assign`.
-  const parenthesised = /^\(\s*(\{[\s\S]*\})\s*\)/.exec(trimmed);
-  if (parenthesised) {
-    const members = chainMembers(trimmed.slice(parenthesised[0].length));
-    return members ? { head: parenthesised[1] as string, members } : null;
-  }
-
-  // An object literal: `{assign: Object.assign}.assign`.
-  if (trimmed.startsWith('{')) {
-    const end = matchingBracket(trimmed);
-    if (end === -1) return null;
-    const members = chainMembers(trimmed.slice(end + 1));
-    return members ? { head: trimmed.slice(0, end + 1), members } : null;
-  }
-
-  // An identifier, then the members it reads.
-  const identifier = /^[A-Za-z_$][\w$]*/.exec(trimmed);
-  if (!identifier) return null;
-  const members = chainMembers(trimmed.slice(identifier[0].length));
-  return members ? { head: identifier[0], members } : null;
-}
-
-/**
- * The values the repository's runtime holds.
- *
- * The object utilities are not reached through one spelling: the constructor
- * can be held by a variable, by a member of an object literal or by a
- * destructured name, and the utility itself can be held the same ways. The
- * resolver follows those holders, so the family does not depend on the
- * spelling of its receiver.
- */
-class HeldValues {
-  /** The expression every variable holds. */
-  private readonly expressions = new Map<string, string>();
-
-  /** The members every variable is given, by the member name. */
-  private readonly members = new Map<string, Map<string, string>>();
-
-  constructor(content: string) {
-    for (const match of content.matchAll(VARIABLE_ASSIGNMENT_PATTERN)) {
-      const name = match[1] ?? '';
-      const expression = (match[2] ?? '').trim();
-      if (!name || !expression) continue;
-      this.expressions.set(name, expression);
-    }
-    for (const match of content.matchAll(DESTRUCTURING_PATTERN)) {
-      const source = (match[2] ?? '').trim();
-      if (!source) continue;
-      for (const raw of (match[1] ?? '').split(',')) {
-        const parts = raw.split(':');
-        const property = (parts[0] ?? '').split('=')[0]?.trim() ?? '';
-        const name = (parts[1] ?? parts[0] ?? '').split('=')[0]?.trim() ?? '';
-        if (!/^[A-Za-z_$][\w$]*$/.test(property)) continue;
-        if (!/^[A-Za-z_$][\w$]*$/.test(name)) continue;
-        this.expressions.set(name, `${source}.${property}`);
-      }
-    }
-    // A member assigned on a variable: `namespace.assign = Object.assign`.
-    for (const match of content.matchAll(MEMBER_ASSIGNMENT_PATTERN)) {
-      const name = match[1] ?? '';
-      const member = match[2] ?? '';
-      const expression = (match[3] ?? '').trim();
-      if (!name || !member || !expression) continue;
-      const members = this.members.get(name) ?? new Map<string, string>();
-      members.set(member.toLowerCase(), expression);
-      this.members.set(name, members);
-    }
-  }
-
-  /** What a chain holds. */
-  hold(text: string, depth = 0): HeldResult {
-    const chain = heldChain(text);
-    if (!chain) return null;
-    return this.holdChain(chain, depth);
-  }
-
-  /** What a chain holds, when the chain is already split. */
-  holdChain(chain: HeldChain, depth = 0): HeldResult {
-    if (depth > 4) return null;
-
-    const head = this.holdHead(chain.head, depth);
-    if (head === null || head === 'unreadable') return head;
-
-    let value: HeldValue = head;
-    for (const member of chain.members) {
-      const next = this.holdMember(value, member, depth);
-      if (next === null || next === 'unreadable') return next;
-      value = next;
-    }
-    return value;
-  }
-
-  /** What a member of a chain holds. */
-  private holdMember(value: HeldValue, member: HeldMember, depth: number): HeldResult {
-    const name = member.name?.toLowerCase() ?? null;
-
-    if (value.kind === 'constructor') {
-      // The constructor's members are the utilities.
-      if (name === null) return 'unreadable';
-      if (name === 'getownpropertydescriptor' && member.args !== null) {
-        return this.descriptor(member.args);
-      }
-      if (!OBJECT_UTILITY_METHODS.has(name)) return null;
-      return { kind: 'utility', method: name };
-    }
-
-    if (value.kind === 'reflect') {
-      // `Reflect.get(Object, 'assign')` reads the utility the constructor
-      // holds.
-      if (name !== 'get' || member.args === null) return null;
-      return this.reflected(member.args);
-    }
-
-    if (value.kind === 'descriptor') {
-      // The value of a descriptor is the property it describes.
-      if (name !== 'value') return null;
-      if (value.name === null) return 'unreadable';
-      if (!OBJECT_UTILITY_METHODS.has(value.name)) return null;
-      return { kind: 'utility', method: value.name };
-    }
-
-    if (value.kind === 'literal') {
-      // A member of an object literal holds what the literal gave it.
-      if (name === null) return null;
-      const held = value.members.get(name);
-      if (held === undefined) return null;
-      return this.hold(held, depth + 1);
-    }
-
-    // A bound utility holds the utility itself.
-    if (name === 'bind') return value;
-    return null;
-  }
-
-  /** The descriptor a `getOwnPropertyDescriptor` call reads. */
-  private descriptor(args: string[]): HeldResult {
-    const target = args[0] ? this.hold(args[0].trim(), 1) : null;
-    if (target === null) return null;
-    if (target === 'unreadable') return 'unreadable';
-    if (target.kind !== 'constructor') return null;
-    const name = args[1] ? resolveStringExpression(args[1].trim()) : null;
-    return { kind: 'descriptor', name };
-  }
-
-  /** The property a `Reflect.get` call reads. */
-  private reflected(args: string[]): HeldResult {
-    const target = args[0] ? this.hold(args[0].trim(), 1) : null;
-    if (target === null) return null;
-    if (target === 'unreadable') return 'unreadable';
-    if (target.kind !== 'constructor') return null;
-    const name = args[1] ? resolveStringExpression(args[1].trim()) : null;
-    if (name === null) return 'unreadable';
-    if (!OBJECT_UTILITY_METHODS.has(name)) return null;
-    return { kind: 'utility', method: name };
-  }
-
-  /** What the head of a chain holds. */
-  private holdHead(head: string, depth: number): HeldResult {
-    const trimmed = head.trim();
-    if (!trimmed) return null;
-
-    // A variable holds the expression it was assigned.
-    if (/^[A-Za-z_$][\w$]*$/.test(trimmed)) {
-      const members = this.members.get(trimmed);
-      const expression = this.expressions.get(trimmed);
-      if (expression !== undefined) {
-        const held = this.hold(expression, depth + 1);
-        if (!members) return held;
-        if (held === 'unreadable') return held;
-        if (held === null) return { kind: 'literal', members: new Map(members) };
-        if (held.kind !== 'literal') return held;
-        const merged = new Map(held.members);
-        for (const [member, value] of members) merged.set(member, value);
-        return { kind: 'literal', members: merged };
-      }
-      if (members) return { kind: 'literal', members: new Map(members) };
-      if (trimmed.toLowerCase() === 'object') return { kind: 'constructor' };
-      if (trimmed.toLowerCase() === 'reflect') return { kind: 'reflect' };
-      // The global object holds the constructor: `window.Object`.
-      if (OBJECT_SCOPE_NAMES.has(trimmed.toLowerCase())) {
-        return { kind: 'literal', members: new Map([['object', 'Object']]) };
-      }
-      return null;
-    }
-
-    // An object literal holds its members.
-    const members = objectLiteralMembers(trimmed);
-    if (members) return { kind: 'literal', members };
-
-    return null;
-  }
-}
 
 /**
  * The arguments an `.apply` call passes, or null when the list cannot be read.
@@ -3756,36 +4075,46 @@ function applyArguments(list: string | null): string[] | null {
  * whatever the holder it reaches it through. A `.call` or an `.apply` passes
  * the utility its own argument list after the receiver argument, so the target
  * of the utility is the first argument of that list.
+ *
+ * A callee the analyser cannot place is an unknown holder: the call may be the
+ * utility, so it fails closed. A callee that holds another value is not the
+ * utility.
  */
 function objectUtilityCall(
   text: string,
   args: string[] | null,
-  utilities: HeldValues
+  bindings: ElementBindings
 ): { method: string | null; args: string[] | null } | null {
-  const chain = heldChain(text);
-  if (!chain) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
 
-  const last = chain.members[chain.members.length - 1]?.name?.toLowerCase() ?? null;
-  if ((last === 'call' || last === 'apply') && chain.members.length >= 1) {
-    const inner = utilities.holdChain({ head: chain.head, members: chain.members.slice(0, -1) });
-    if (inner === null) return null;
-    if (inner === 'unreadable') return { method: null, args: null };
-    if (inner.kind !== 'utility') return null;
-    if (args === null) return { method: inner.method, args: null };
-    if (last === 'apply') {
+  // A `.call` or an `.apply` passes its own argument list to the utility it
+  // calls: the utility's own arguments are the ones after the receiver.
+  const invoked = /\.\s*(call|apply)\s*$/.exec(trimmed);
+  const inner = invoked ? trimmed.slice(0, invoked.index).trim() : trimmed;
+  const value = bindings.values.resolve(inner);
+
+  if (value.kind === 'utility') {
+    if (!invoked) return { method: value.method, args };
+    if (args === null) return { method: value.method, args: null };
+    if (invoked[1] === 'apply') {
       return {
-        method: inner.method,
+        method: value.method,
         args: applyArguments(args.length > 1 ? args[1] ?? null : null),
       };
     }
-    return { method: inner.method, args: args.slice(1) };
+    return { method: value.method, args: args.slice(1) };
   }
 
-  const inner = utilities.holdChain(chain);
-  if (inner === null) return null;
-  if (inner === 'unreadable') return { method: null, args };
-  if (inner.kind !== 'utility') return null;
-  return { method: inner.method, args };
+  // A holder the analyser cannot read or cannot place: the call may be the
+  // utility, so it fails closed. The argument list of a `.call` or an
+  // `.apply` cannot be read either, because the utility's own arguments are
+  // the ones after the receiver.
+  if (value.kind === 'unreadable' || value.kind === 'unknown') {
+    return { method: null, args: invoked ? null : args };
+  }
+
+  return null;
 }
 
 /**
@@ -3807,13 +4136,42 @@ function utilityWrites(
   if (reach === null) return [];
 
   if (utility.method === null) {
-    // The utility cannot be read: it may write the attribute the fix adds,
-    // so it fails closed.
-    return [unresolvedAttributeWrite(reach)];
+    // The callee cannot be read: it may be the utility, so the write fails
+    // closed on the attributes its payload names.
+    return payloadWrites(utility.args.slice(1), reach, bindings);
   }
   if (!OBJECT_UTILITY_METHODS.has(utility.method)) return [];
 
   return attributeWrites(objectUtilityAttributes(utility.method, utility.args), reach);
+}
+
+/**
+ * The writes a call of an unknown callee may perform.
+ *
+ * The call may be the object utility: it writes the attributes of the object
+ * it receives to the element it receives as its first argument. The keys of
+ * the payload are read, so the write is judged by the names it carries; a
+ * payload the analyser cannot read fails closed.
+ */
+function payloadWrites(
+  payload: string[],
+  reach: ElementReach,
+  bindings: ElementBindings
+): ScriptWrite[] {
+  const writes: ScriptWrite[] = [];
+  for (const source of payload) {
+    const value = bindings.values.resolve(source);
+    if (value.kind === 'unreadable' || value.kind === 'unknown') {
+      // The payload cannot be read: it may carry any attribute.
+      writes.push(unresolvedAttributeWrite(reach));
+      continue;
+    }
+    if (value.kind !== 'object') continue;
+    for (const name of value.members.keys()) {
+      writes.push(...attributeWrites([name], reach));
+    }
+  }
+  return writes;
 }
 
 /**
@@ -3906,6 +4264,112 @@ function methodWrite(
   };
 }
 
+/**
+ * The write a holder the analyser cannot place may perform.
+ *
+ * The dangerous surface is fixed and small: a write of an attribute, a write
+ * of a class and a destruction of the element. A holder the analyser cannot
+ * place fails closed on that surface only, so an ordinary method through such
+ * a holder is not a write of the element.
+ */
+function unknownMethodWrite(
+  method: string,
+  receiver: ChainSegment[],
+  args: string[]
+): ScriptWrite | null {
+  const lower = method.toLowerCase();
+  const reach = unknownReach();
+
+  // A class list write names the classes it writes.
+  if (
+    receiver[receiver.length - 1]?.name?.toLowerCase() === 'classlist' &&
+    CLASS_LIST_METHODS.has(lower)
+  ) {
+    const names = lower === 'toggle' || lower === 'replace' ? args.slice(0, 1) : args;
+    return {
+      property: method,
+      attribute: null,
+      attributeMethod: false,
+      element: true,
+      reach,
+      destroys: false,
+      page: false,
+      classes: names.map(name => resolveStringExpression(name.trim())),
+      classMethod: lower,
+    };
+  }
+
+  // An attribute-writing method names the attribute it writes.
+  if (ATTRIBUTE_WRITING_METHODS.has(lower)) {
+    return {
+      property: method,
+      attribute: writtenAttributeName(method, args),
+      attributeMethod: true,
+      element: true,
+      reach,
+      destroys: false,
+      page: false,
+      classes: [],
+      classMethod: null,
+    };
+  }
+
+  // A destruction removes the element or its content.
+  if (DESTROYING_METHODS.has(lower)) {
+    return {
+      property: method,
+      attribute: null,
+      attributeMethod: false,
+      element: true,
+      reach,
+      destroys: true,
+      page: false,
+      classes: [],
+      classMethod: null,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * The write a property assignment through a holder the analyser cannot place
+ * may perform.
+ *
+ * A property the analyser cannot read may be the attribute the fix adds, so
+ * it fails closed. A property it can read is judged by its own name.
+ */
+function unknownPropertyWrite(property: string | null): ScriptWrite | null {
+  const reach = unknownReach();
+  if (property === null) return unresolvedAttributeWrite(reach);
+
+  if (DESTROYING_PROPERTIES.has(property.toLowerCase())) {
+    return {
+      property,
+      attribute: null,
+      attributeMethod: false,
+      element: true,
+      reach,
+      destroys: true,
+      page: false,
+      classes: [],
+      classMethod: null,
+    };
+  }
+
+  return {
+    property,
+    attribute: attributeOfProperty(property),
+    attributeMethod: false,
+    element: true,
+    reach,
+    destroys: false,
+    page: false,
+    classes: [],
+    classMethod: null,
+  };
+}
+
 /** The write of a property assignment or a deletion. */
 function chainWrite(chain: string, bindings: ElementBindings): ScriptWrite | null {
   const segments = parseChain(chain);
@@ -3920,6 +4384,9 @@ function chainWrite(chain: string, bindings: ElementBindings): ScriptWrite | nul
   // A receiver the analyser cannot read may be the patched element: the
   // write fails closed.
   if (object.kind === 'unreadable') return unresolvedAttributeWrite(object.reach);
+  // A receiver the analyser cannot place fails closed on the dangerous
+  // surface only.
+  if (object.kind === 'unknown') return unknownPropertyWrite(property);
   if (object.kind !== 'element') return null;
 
   // `element.attributes.name.value = '…'` writes the attribute.
@@ -3956,6 +4423,8 @@ interface ScriptCall {
   index: number;
   /** The source text of the callee. */
   callee: string;
+  /** The source text of the callee, with the `new` keyword it may carry. */
+  constructed: string;
   /** The source text of the receiver, when the call has one. */
   receiver: string | null;
   /** The name of the method, when the analyser can read it. */
@@ -3976,13 +4445,13 @@ function buildScriptCall(
 
   // A `new` expression is written without its keyword in the callee, so the
   // keyword is recovered from the source.
-  if (receiver !== null && /\bnew\s+$/.test(content.slice(Math.max(0, index - 8), index))) {
-    receiver = `new ${receiver}`;
-  }
+  const constructed = /\bnew\s+$/.test(content.slice(Math.max(0, index - 8), index));
+  if (receiver !== null && constructed) receiver = `new ${receiver}`;
 
   return {
     index,
     callee,
+    constructed: constructed ? `new ${callee}` : callee,
     receiver,
     method: split.member,
     args: readCallArguments(content, index + matched.length),
@@ -4019,7 +4488,6 @@ function scriptCalls(content: string): ScriptCall[] {
  */
 function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[] {
   const writes: ScriptWrite[] = [];
-  const utilities = new HeldValues(content);
 
   // A property assignment or a deletion.
   for (const match of content.matchAll(ASSIGNMENT_WRITE_PATTERN)) {
@@ -4043,10 +4511,13 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
     // to the element they receive as an argument, not to their receiver. The
     // target is the first argument of the utility, whatever the spelling of
     // its receiver and whatever the holder it reaches it through.
-    const utility = objectUtilityCall(callee, args, utilities);
+    const utility = objectUtilityCall(call.constructed, args, bindings);
     if (utility) {
       writes.push(...utilityWrites(utility, bindings));
-      continue;
+      // A callee the analyser cannot read may be the utility, but it may also
+      // be a method of an element the analyser cannot read: the write through
+      // it is judged on its own surface too.
+      if (utility.method !== null) continue;
     }
 
     const segments = parseChain(callee);
@@ -4114,7 +4585,7 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
         const utility = objectUtilityCall(
           args[0]?.trim() ?? '',
           args[2] ? literalArguments(args[2]) : null,
-          utilities
+          bindings
         );
         if (utility) {
           writes.push(...utilityWrites(utility, bindings));
@@ -4235,6 +4706,12 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
         writes.push(unresolvedAttributeWrite(object.reach));
         continue;
       }
+      // A receiver the analyser cannot place may be the patched element, and
+      // the method it calls may be an attribute-writing one.
+      if (object.kind === 'unknown') {
+        writes.push(unresolvedAttributeWrite(object.reach));
+        continue;
+      }
       if (object.kind === 'element') writes.push(unresolvedWrite(object.reach));
       continue;
     }
@@ -4249,6 +4726,13 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
       writes.push(unresolvedAttributeWrite(object.reach));
       continue;
     }
+    // A receiver the analyser cannot place fails closed on the dangerous
+    // surface only: an ordinary method through it is not a write.
+    if (object.kind === 'unknown') {
+      const write = unknownMethodWrite(method.name, receiver, args);
+      if (write) writes.push(write);
+      continue;
+    }
     if (object.kind !== 'element') continue;
     writes.push(methodWrite(method.name, receiver, object.reach, args));
   }
@@ -4258,7 +4742,7 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
   for (const match of content.matchAll(LITERAL_CALL_PATTERN)) {
     const args = readCallArguments(content, match.index + match[0].length) ?? [];
     const callee = `(${match[1] ?? ''}).${match[2] ?? ''}`;
-    const utility = objectUtilityCall(callee, args, utilities);
+    const utility = objectUtilityCall(callee, args, bindings);
     if (utility) {
       writes.push(...utilityWrites(utility, bindings));
     }

@@ -4855,6 +4855,17 @@ describe('the twenty-second review regressions', () => {
     );
   }
 
+  /**
+   * A repository whose runtime writes to every image.
+   *
+   * The script runs inside the callback of the selection — the shape the
+   * twenty-second review reproduces: the holder carries the element the
+   * callback receives.
+   */
+  function writerWriteRepository(script: string) {
+    writerRepository(`document.querySelectorAll('img').forEach(function(img){${script}})`);
+  }
+
   // ------------------------------------------------------ the markup of a container
 
   it('22-H1a: does not patch an element a script reacts to through the markup of the body', async () => {
@@ -5065,17 +5076,16 @@ describe('the twenty-second review regressions', () => {
     // value, not a spelling.
     //
     // The constructor spelling through the global object (`new
-    // window.MutationObserver(cb)`) is not in this list: the shipped
-    // fail-closed write refuses it because the analyser cannot read the
-    // receiver of the constructor call (`new window` is not a constructor it
-    // can place). That is the holder family of the twenty-second review
-    // (22-H4), not the observer rule.
+    // window.MutationObserver(cb)`) belongs here too: the holder family of
+    // the twenty-second review (22-H4) reads the receiver of the constructor
+    // call, so the spelling is read like every other one.
     const spellings = [
       "const MO=MutationObserver;new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
       "const MO=window.MutationObserver;new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
       "const MO=window['Mutation'+'Observer'];new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
       "class MO extends MutationObserver{};new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
       "class MO extends window.MutationObserver{};new MO(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
+      "new window.MutationObserver(function(){img.classList.add('overlay')}).observe(document.body,{attributes:true,subtree:true})",
     ];
 
     for (const spelling of spellings) {
@@ -5126,5 +5136,253 @@ describe('the twenty-second review regressions', () => {
     const plan = await planAltFix();
     await expectWritten(plan);
     await expectOneWrite(plan);
+  });
+
+  // -------------------------------------------------------- the holder of the utility
+
+  /**
+   * Every holder of the object utility.
+   *
+   * A holder that carries the utility empties the alternative text of the
+   * patched element at runtime, so the fix must not be written. A holder that
+   * carries the utility and another element leaves the patched element alone,
+   * so the fix must be written. The holder is read by the value it holds, not
+   * by the spelling of the receiver.
+   */
+  const UTILITY_HOLDERS: Array<{
+    id: string;
+    benignId: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }> = [
+    {
+      id: '22-H3a',
+      benignId: '22-H3j',
+      shape: 'array item',
+      harmful: "const a=[Object.assign]; a[0](img,{alt:''})",
+      benign: "const a=[Object.assign]; a[0](other,{alt:''})",
+    },
+    {
+      id: '22-H3b',
+      benignId: '22-H3k',
+      shape: 'map value',
+      harmful: "new Map([['a',Object.assign]]).get('a')(img,{alt:''})",
+      benign: "new Map([['a',Object.assign]]).get('a')(other,{alt:''})",
+    },
+    {
+      id: '22-H3c',
+      benignId: '22-H3l',
+      shape: 'set item',
+      harmful: "new Set([Object.assign]).values().next().value(img,{alt:''})",
+      benign: "new Set([Object.assign]).values().next().value(other,{alt:''})",
+    },
+    {
+      id: '22-H3d',
+      benignId: '22-H3m',
+      shape: 'function return',
+      harmful: "function f(){ return Object.assign } f()(img,{alt:''})",
+      benign: "function f(){ return Object.assign } f()(other,{alt:''})",
+    },
+    {
+      id: '22-H3e',
+      benignId: '22-H3n',
+      shape: 'function argument',
+      harmful: "function f(u){ u(img,{alt:''}) } f(Object.assign)",
+      benign: "function f(u){ u(other,{alt:''}) } f(Object.assign)",
+    },
+    {
+      id: '22-H3f',
+      benignId: '22-H3o',
+      shape: 'array destructuring',
+      harmful: "const [u]=[Object.assign]; u(img,{alt:''})",
+      benign: "const [u]=[Object.assign]; u(other,{alt:''})",
+    },
+    {
+      id: '22-H3g',
+      benignId: '22-H3p',
+      shape: 'object values',
+      harmful: "Object.values({assign:Object.assign})[0](img,{alt:''})",
+      benign: "Object.values({assign:Object.assign})[0](other,{alt:''})",
+    },
+    {
+      id: '22-H3h',
+      benignId: '22-H3q',
+      shape: 'reflected member',
+      harmful: "Reflect.get({assign:Object.assign},'assign')(img,{alt:''})",
+      benign: "Reflect.get({assign:Object.assign},'assign')(other,{alt:''})",
+    },
+    {
+      id: '22-H3i',
+      benignId: '22-H3r',
+      shape: 'getter',
+      harmful: "const o={get assign(){return Object.assign}}; o.assign(img,{alt:''})",
+      benign: "const o={get assign(){return Object.assign}}; o.assign(other,{alt:''})",
+    },
+  ];
+
+  for (const holder of UTILITY_HOLDERS) {
+    it(`${holder.id}: does not patch an element a script empties the alternative text of through the ${holder.shape}`, async () => {
+      writerWriteRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.benignId}: writes a fix when the ${holder.shape} carries another element`, async () => {
+      writerWriteRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectWritten(plan);
+      await expectOneWrite(plan);
+    });
+  }
+
+  it('22-H3s: writes a fix when a script calls a plain name the analyser cannot resolve', async () => {
+    // A callee that is a plain name is not a holder: the call is an ordinary
+    // call, so it does not fail closed.
+    writerWriteRepository('render(img,opts)');
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
+  });
+
+  // ----------------------------------------------------------- the holder of the element
+
+  /**
+   * Every holder of the element.
+   *
+   * A holder that carries the patched element takes the alternative text away
+   * from it at runtime, so the fix must not be written. A holder that carries
+   * another element leaves the patched element alone, so the fix must be
+   * written.
+   */
+  const ELEMENT_HOLDERS: Array<{
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }> = [
+    {
+      id: '22-H4a',
+      shape: 'array iteration',
+      harmful: "const a=[img]; a.forEach(function(el){ el.removeAttribute('alt') })",
+      benign: "const a=[other]; a.forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '22-H4b',
+      shape: 'set iteration',
+      harmful: "new Set([img]).forEach(function(el){ el.removeAttribute('alt') })",
+      benign: "new Set([other]).forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '22-H4c',
+      shape: 'map iteration',
+      harmful: "new Map([['k',img]]).forEach(function(el){ el.removeAttribute('alt') })",
+      benign: "new Map([['k',other]]).forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '22-H4d',
+      shape: 'member of an object in a collection',
+      harmful: "const a=[{el:img}]; a.forEach(function(o){ o.el.removeAttribute('alt') })",
+      benign: "const a=[{el:other}]; a.forEach(function(o){ o.el.removeAttribute('alt') })",
+    },
+    {
+      id: '22-H4e',
+      shape: 'static class field',
+      harmful: "class C{static el=img}; C.el.removeAttribute('alt')",
+      benign: "class C{static el=other}; C.el.removeAttribute('alt')",
+    },
+    {
+      id: '22-H4f',
+      shape: 'class getter',
+      harmful: "class C{get el(){return img}}; new C().el.removeAttribute('alt')",
+      benign: "class C{get el(){return other}}; new C().el.removeAttribute('alt')",
+    },
+    {
+      id: '22-H4g',
+      shape: 'inline function argument',
+      harmful: "(function(e){ e.removeAttribute('alt') })(img)",
+      benign: "(function(e){ e.removeAttribute('alt') })(other)",
+    },
+    {
+      id: '22-H4h',
+      shape: 'promise callback',
+      harmful: "Promise.resolve(img).then(function(el){ el.removeAttribute('alt') })",
+      benign: "Promise.resolve(other).then(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '22-H4i',
+      shape: 'generator yield',
+      harmful: "function* g(){ yield img }; g().next().value.removeAttribute('alt')",
+      benign: "function* g(){ yield other }; g().next().value.removeAttribute('alt')",
+    },
+    {
+      id: '22-H4j',
+      shape: 'search over a collection',
+      harmful: "const a=[img]; a.find(function(el){ el.removeAttribute('alt') })",
+      benign: "const a=[other]; a.find(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '22-H4k',
+      shape: 'flat map over a collection',
+      harmful: "const a=[img]; a.flatMap(function(el){ el.removeAttribute('alt'); return [] })",
+      benign: "const a=[other]; a.flatMap(function(el){ el.removeAttribute('alt'); return [] })",
+    },
+  ];
+
+  for (const holder of ELEMENT_HOLDERS) {
+    it(`${holder.id}: does not patch an element a script takes the alternative text away from through the ${holder.shape}`, async () => {
+      writerWriteRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  it('22-H4l: writes a fix when the eleven holders carry another element', async () => {
+    // The benign twin of every shape above: the holder carries another
+    // element, so the write does not reach the patched element.
+    for (const holder of ELEMENT_HOLDERS) {
+      writerWriteRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectWritten(plan);
+      await expectOneWrite(plan);
+      mocks.createOrUpdateFileContents.mockClear();
+    }
+  });
+
+  it('22-H4m: writes a fix when a script writes a class through a holder', async () => {
+    // A class write is not a write of the attribute the fix adds.
+    writerWriteRepository("const a=[img]; a.forEach(function(el){ el.classList.add('x') })");
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
+  });
+
+  // ------------------------------------------------------------- the method of a literal
+
+  it('22-L2a: writes a fix when a method of an object literal receives another element', async () => {
+    // The benign twin: the member callee resolves to the method, the parameter
+    // binds to the other element, and the write does not reach the patched
+    // element.
+    writerWriteRepository("const o={rm(e){ e.removeAttribute('alt') }}; o.rm(other)");
+
+    const plan = await planAltFix();
+    await expectWritten(plan);
+    await expectOneWrite(plan);
+  });
+
+  it('22-L2b: does not patch an element a method of an object literal receives the patched element through', async () => {
+    writerWriteRepository("const o={rm(e){ e.removeAttribute('alt') }}; o.rm(img)");
+
+    const plan = await planAltFix();
+    await expectRefused(plan);
+    await expectNoWrite(plan);
   });
 });
