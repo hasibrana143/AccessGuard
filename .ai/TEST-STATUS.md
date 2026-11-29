@@ -1,6 +1,55 @@
 # AccessGuard — Test Status
 
-Last run: 2026-11-28 (twenty-first-cycle closure)
+Last run: 2026-11-29 (twenty-third-cycle holder closure — Scopes 3, 3b and 3c)
+
+## Twenty-third-cycle holder-closure evidence — Scopes 3, 3b and 3c (2026-11-29)
+
+The twenty-second reviewer returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2) and its
+six findings are closed (Scopes 1 and 2, the section above). While preparing the **twenty-third**
+review the CTO measured **four more under-refusals of the same holder family** — a holder the
+analyser cannot follow was read as a holder it read, and the write it carried was written although
+the script empties the patched element. Scopes 3, 3b and 3c close them at the root cause.
+
+### The gate suite on the Scope 3 + 3b tree (`60df224`, pushed)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint | `npm run lint` | **PASS** — exit 0, 0 errors (58.2 s) |
+| Typecheck (source only) | `npx tsc -p tsconfig.check.json --noEmit` | **PASS** — exit 0 (17.3 s) |
+| Unit + integration | `npx vitest run --coverage` | **PASS** — 54 files, **1304 / 1304** tests (42.8 s) |
+| Coverage | (the same run) | **PASS** — 72.88 / 64.87 / 76.61 / 75.91 against 55 / 50 / 58 / 57 |
+| Build | `npm run build` | **PASS** — exit 0, **116 static pages** (55.8 s) |
+| Browser E2E | `npx playwright test --project=chromium` | **PASS** — **79 passed**, 0 failed, 0 skipped (311.2 s) |
+| Dependency audit | `npm audit --audit-level=high` | **PASS** — exit 0, **Critical 0 / High 0** (15 moderate advisories, all in the development tooling chain) |
+
+### The CTO independent proofs on the same tree
+
+| Proof | Harness | Result |
+|---|---|---|
+| the **fails-before proof** | only `src/lib/github.ts` reverted to `b2fb497` (the Scope 2 tree), the regressions kept | **22 failures** — `23-H1a`–`23-H8b` (the 16 of Scope 3) and `23-H9a`–`23-H11b` (the 6 of Scope 3b); **403 passed** |
+| the **hole matrix** (12 pairs) | `probe-23q` — every inline holder the Scope 2 tree missed | **12 / 12** — every harmful shape refused, Q11 (a class write) still `written` |
+| the **dangerous shapes** (12) | `probe-23p` | **12 / 12 refused** |
+| the **read side** (4) | `probe-23t` | **4 / 4** — byte-identical to the Scope 3 tree |
+| the **wide parity matrix** (55 holder cases) | `probe-23s` — each target judged in its direct form and behind a holder | **0 divergences** against the direct form; 9 rows moved `written → refused` (the literal holders of a named other element), the free-name rows stay `written` |
+| the **statement positions** (24) | `probe-23w` — a holder that follows the condition of a statement | **24 / 24 refused** — C9, C10 and C15 were `written / written` before Scope 3b, on the Scope 2 tree and on the Scope 3 tree |
+| the **dynamic containers** (10) | `probe-23m` | **10 / 10 refused** |
+| the **over-refusal probe** (27 cases) | the free-name convention, 11 ordinary-repository shapes, the dangerous-surface scoping | **27 / 27** |
+| the **twenty-second-review probe** (45 cases) | every reproduction of the twenty-second review and its benign twin | **45 / 45** |
+| the **real-route proof** (13 cases) | `POST /api/github/create-pr` with a mocked transport | **13 / 13** — every harmful shape answers **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin answers **HTTP 200** with the write, the pull request and the audit trail |
+
+### The measurements that opened Scope 3b and Scope 3c
+
+| Measurement | Harness | Result |
+|---|---|---|
+| the **statement-condition positions** | `probe-23w` (24 pairs) | **C9**, **C10** and **C15** are `written / written` on the Scope 2 tree and on the Scope 3 tree — the chain of a statement was the **condition** it followed, not the expression the statement holds |
+| the **derived holders** | `probe-23y` (15 pairs) | **10 shapes** are `written / written` on both trees — `[q].slice(0)`, `.map`, `.filter`, `.concat`, `.reverse`, `.sort`, `.flat`, `Array.from`, `.slice` of a variable, `.find`: an operation the resolver cannot model was reported as *another value* instead of *unreadable* |
+| the **global and iterator axes** | `probe-23z` (18 pairs) | **13 shapes** are `written / written` on both trees — `Array.from`, `Array.of`, `Object.freeze`, `Object.seal`, `new Array(q)`, `[...m.values()]`, `[...m]`, `[...s.values()]`, `.toSorted`, `.with`, `.flatMap`, `.splice`, two derivations in a row |
+
+Every harness above is a temporary file under the CTO temp root; none of them is a shipped test and
+none of them is committed.
+
+Strix was **not** run for this cycle: every configured provider refuses the run (quota / EOL model /
+no credits), so no Strix result is claimed.
 
 ## Twenty-second-cycle closure evidence (2026-11-28)
 

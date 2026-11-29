@@ -1,5 +1,38 @@
 # AccessGuard — Final Report
-Cycle: **V23 — verified-fix engine + security hardening + twenty-first-cycle closure** · Date: 2026-11-28 · Owner: CTO agent
+Cycle: **V23 — verified-fix engine + security hardening + twenty-third-cycle holder closure** · Date: 2026-11-29 · Owner: CTO agent
+
+## Current verification (2026-11-29 — twenty-third-cycle holder closure, Scopes 3 and 3b)
+
+The twenty-second independent review returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2)
+and its six findings are closed at their root cause (Scopes 1 and 2, below). While preparing the
+**twenty-third** independent review the CTO measured **four more under-refusals of the same holder
+family** — a holder the analyser cannot follow was read as a holder it read, so the write it carried
+was written although the script empties the patched element. **Scopes 3 and 3b are shipped and
+verified** (`60df224`, the state of record `40ee046`, both pushed); **Scope 3c** (the derived
+holder and the global that builds one) is in flight.
+
+| Check | Result |
+|---|---|
+| `npm run lint` | PASS — exit 0, 0 errors (58.2 s) |
+| `npx tsc -p tsconfig.check.json --noEmit` | PASS — exit 0 (17.3 s) |
+| `npx vitest run --coverage` | PASS — 54 files, **1304 / 1304** tests (42.8 s) |
+| Coverage | PASS — 72.88 / 64.87 / 76.61 / 75.91 against 55 / 50 / 58 / 57 |
+| `npm run build` | PASS — exit 0, 116 static pages (55.8 s) |
+| `npx playwright test --project=chromium` | PASS — 79 passed, 0 failed, 0 skipped (311.2 s) |
+| `npm audit --audit-level=high` | PASS — exit 0, Critical 0 / High 0 (15 moderate) |
+| The four workflows on the pushed head `40ee046` | PASS — CI `46228374527` · Docker `46228374625` · AccessGuard Scan `46228374524` · Deploy `46228374602` (every Vercel step skipped — no credentials) |
+
+The CTO own proofs on the same tree: the **fails-before proof** (only `src/lib/github.ts` reverted
+to `b2fb497`) shows **22 failures** with the other 403 tests green; the **hole matrix** 12/12; the
+**dangerous shapes** 12/12; the **read side** 4/4; the **wide parity matrix** (55 holder cases)
+**0 divergences** against the direct form; the **statement positions** (24) 24/24 refused; the
+**dynamic containers** 10/10; the **over-refusal probe** 27/27; the **twenty-second-review probe**
+45/45; the **real-route proof** (13 cases through `POST /api/github/create-pr`) 13/13.
+
+**The release gate is still closed.** It opens only when the twenty-third independent review returns
+READY (Critical 0, High 0). No production deployment is claimed: the repository has no secrets, so
+the Deploy workflow skips every Vercel step, and the approval of the owner is still required. Strix was
+not run for this cycle — every configured provider refuses the run — so no Strix result is claimed.
 
 ## Current verification (2026-11-28 — twenty-second-cycle closure)
 

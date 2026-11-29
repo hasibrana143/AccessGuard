@@ -1,6 +1,6 @@
 # AccessGuard — Security Status
 
-Last verification: 2026-11-28
+Last verification: 2026-11-29
 
 ## Current HEAD verification
 
@@ -23,7 +23,52 @@ Last verification: 2026-11-28
 | Twentieth independent review | **NOT READY — Critical 0, High 6, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-20.md`); **all eight findings are closed at their root cause** in the shipped source (`e11832f`, `2a3249e`), together with the two residuals the closure exposed |
 | Twenty-first independent review | **NO VERDICT** — the reviewer died on a provider network error (`getaddrinfo ENOTFOUND integrate.api.nvidia.com`) mid-run and returned no verdict, so the cycle could not close on it. Its hunt matrices survived; the CTO preserved them outside the repository (`sr21-harness`), proved them with a local Chromium probe and used them as the hunt list. They reduced to **8 root-cause families**, not 20 findings, and the CTO's own probes added **three** more — the **element-holder family** (an under-refusal), the **dataset-receiver family** (a fail-closed false positive) and the **template-marker family** (a destination rule that hid the writer's verdict) — none of which is in the twentieth review's non-findings. **All eleven families are closed at their root cause** in the shipped source, with **115 permanent regressions** |
 | Twenty-second independent review | **NOT READY — Critical 0, High 4, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-22.md`, the tree `871d1cc`): 22-H1 (a markup read of a container is not a generic state read -> the fix causes a takeover), 22-H2 (an attribute read through a holder of the method -> the same takeover), 22-H3 (the object utility behind an unreadable holder -> the fix is emptied), 22-H4 (the element behind an unreadable holder -> the fix is removed), 22-L1 (the attributes observer refuses every fix although the browser delivers no mutation record for a parser-set attribute), 22-L2 (one benign twin is refused). The cycle is closed by `.ai/CLOSURE-23.md` — **Scope 1 shipped** (`b1a6546`: 22-H1, 22-H2, 22-L1 with 19 permanent regressions) and **Scope 2 closed** (22-H3, 22-H4, 22-L2 with 34 permanent regressions). **All six findings are closed at their root cause; the release gate is opened only by the twenty-third independent review returning READY** |
+| Twenty-third independent review | **PENDING** — the cycle is closed at the root cause in Scopes 1, 2, 3, 3b and 3c; the gate opens only when this review returns **READY** (Critical 0, High 0). The CTO measured four under-refusals of the holder family while preparing it (Scopes 3, 3b and 3c); the measurement and the specs are in `.ai/CLOSURE-23.md` |
 
+
+## Twenty-third-cycle holder closure — Scopes 3, 3b and 3c (2026-11-29)
+
+The twenty-second reviewer returned **NOT READY** (Critical 0, High 4, Medium 0, Low 2) and its six
+findings are closed at their root cause (Scopes 1 and 2, the section below). While preparing the
+**twenty-third** independent review the CTO measured **four more under-refusals of the same holder
+family**: a holder the analyser cannot follow was read as a holder it read, so the write it carried
+was written although the script empties the patched element. Every one of them is **pre-existing**
+(they are `written / written` on the Scope 2 tree `b2fb497`), every one of them is an
+**under-refusal** (a lost fix — a High by the twenty-second review's severity table), and every one
+of them is closed at the **root cause** — no shape list.
+
+| Scope | Root cause closed | Permanent regressions |
+|---|---|---|
+| **Scope 3** — the inline holder | the **chain is recovered from the source** by a bracket-aware backward walk (`chainBefore`), so the value resolver reads the holder the script builds (`new Map([[…]])`, `new Set([…])`, `[…]`, a promise of a query); a collection **filled after it is made** (`m.set`, `s.add`) is read too; what is still unreadable fails closed on the **dangerous surface** (the lost-receiver backstop reuses `unknownMethodWrite`) | 16 (`23-H1a`–`23-H8b`) |
+| **Scope 3b** — the holder behind a condition | the chain of a statement is the **expression the statement holds**, not its condition: the owner of a bracket is found through the whitespace and the walk stops at a condition (the scanner glues the condition onto its own chain, so the guard that consumes the walk compares the two readings) | 6 (`23-H9a`–`23-H11b`) |
+| **Scope 3c** — the derived holder and the global that builds one | an operation the analyser **cannot model** is no longer reported as *another value*: when the receiver or an argument **carries an element** the result is *unreadable* and the write fails closed on the dangerous surface; a **free name** stays another value (the free-name convention), an element and a document receiver keep *another value*, a spread of a value the analyser cannot place fails closed, and `Array` (with `window.Array` / `globalThis.Array`) and `new Array(q)` are read as the collections they are | 48 (23 pairs + the two accepted false positives; in flight) |
+
+### The CTO own evidence on the Scope 3 + 3b tree (`60df224`, pushed)
+
+| Proof | Result |
+|---|---|
+| the fails-before proof (only `src/lib/github.ts` reverted to `b2fb497`) | **22 failures** — `23-H1a`–`23-H8b` and `23-H9a`–`23-H11b`; the other 403 tests green |
+| the hole matrix (12 pairs) | 12/12 — every inline holder refused, a class write still writable |
+| the dangerous shapes (12) | 12/12 refused |
+| the read side (4) | 4/4 — unchanged |
+| the wide parity matrix (55 holder cases) | **0 divergences** against the direct form; 9 rows moved `written → refused` (the literal holders of a named other element), the free-name rows stay `written` |
+| the statement positions (24) | 24/24 refused — C9, C10 and C15 were `written / written` before Scope 3b |
+| the dynamic containers (10) | 10/10 refused |
+| the over-refusal probe (27 cases) | 27/27 — the free-name convention, 11 ordinary-repository shapes and the dangerous-surface scoping all hold |
+| the twenty-second-review probe (45 cases) | 45/45 |
+| the real-route proof (13 cases, `POST /api/github/create-pr`) | 13/13 — every harmful shape answers **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin answers **HTTP 200** with the write, the pull request and the audit trail |
+| the gate suite | lint 0 · typecheck 0 · vitest **54 files / 1304 tests** · coverage **72.88 / 64.87 / 76.61 / 75.91** · build 0 (116 static pages) · Playwright chromium **79/79** · `npm audit` **Critical 0 / High 0** |
+
+### The measurements that opened Scope 3b and Scope 3c
+
+| Measurement | Result |
+|---|---|
+| the statement-condition positions (`probe-23w`, 24 pairs) | **C9**, **C10**, **C15** `written / written` on the Scope 2 tree and on the Scope 3 tree — the chain of a statement was the **condition** it followed |
+| the derived holders (`probe-23y`, 15 pairs) | **10 shapes** `written / written` on both trees — `[q].slice(0)`, `.map`, `.filter`, `.concat`, `.reverse`, `.sort`, `.flat`, `Array.from`, `.slice` of a variable, `.find` |
+| the global and iterator axes (`probe-23z`, 18 pairs) | **13 shapes** `written / written` on both trees — `Array.from`, `Array.of`, `Object.freeze`, `Object.seal`, `new Array(q)`, `[...m.values()]`, `[...m]`, `[...s.values()]`, `.toSorted`, `.with`, `.flatMap`, `.splice`, two derivations in a row |
+
+Strix was **not** run for this cycle: every configured provider refuses the run (quota / EOL model /
+no credits), so no Strix result is claimed.
 
 ## Twenty-second-cycle closure (2026-11-28)
 
