@@ -928,6 +928,283 @@ now agree with it.
 Strix was **not** run for this cycle: every configured provider refuses the run (quota / EOL model /
 no credits), so no Strix result is claimed.
 
+## 16. The twenty-third-cycle closure (V23)
+
+The twenty-second independent review returned **NOT READY** (Critical 0, **High 4**, Medium 0, Low 2).
+Its six findings were closed at their root cause in two scopes (**Scope 1** — the read family and the
+observer; **Scope 2** — the holder family). While preparing the **twenty-third** review, the CTO
+measured **six further under-refusals of the same holder family**, and the **first independent review of
+the Scope 3c landing** measured **five more** of the same family. Every one of them is
+**pre-existing** — the CTO re-measured the review's twenty shapes on the **shipped** tree (a clone of
+HEAD) and on the Scope 3c tree, and every one of them is `written / written` on **both** trees — every
+one of them is a **lost fix** (a **High** by the severity table of the twenty-second review), and every
+one of them is closed at the **root cause**: no shape list, no method list, no list of global names.
+
+The five the review found are folded into the scope that **owns their family** — the collection
+carriers (Scope 3f), the platform global (Scope 3e) — and the family that owned no scope (the
+**element** receiver and the **document** receiver) gets its own scope, **Scope 3g**. One mechanism
+per rule.
+
+While the scopes were landing, the CTO measured one more member of the same family — a **fail-closed
+false positive** the Scope 3d landing introduced: a **method shorthand** and a **class method** whose
+body holds only a **free name** were **refused**, where the **arrow** spelling of the same method was
+**written** and where the direct form is written. It is **Scope 3h**, and the route oracle caught it
+end to end: the benign case answered **400** where it must answer **200**.
+
+### 16.1 The property the whole family is judged by
+
+> **No holder shape ends at `written` while it carries the patched element.**
+>
+> A holder must not change the verdict of the write it carries.
+
+It is decidable, so the CTO measured it directly — the **wide parity matrix** (`probe-23s`): 12
+holder forms × 5 targets, each judged in its direct form and behind a holder. **0 divergences** on the
+reviewed tree.
+
+Three rules hold the family together, and they are **not** the reviewer's to re-litigate:
+
+- **The free-name convention** (row 99) — a name the script **never binds** is *another value* (the
+  script throws on it at runtime, so the fix survives) → **written**; a **parameter** the analyser saw
+  but could not bind is an **unknown holder** → fail closed.
+- **The neutralisation of an attribute write is name-based** (row 78) — any write of the attribute the
+  fix adds refuses the fix, whatever element it reaches; the reach only decides destruction. This is
+  why the benign twin of a holder form lands on the **same** side as the harmful twin (the accepted
+  parity correction, row 103).
+- **The fail-closed rule is scoped to the dangerous surface** (row 100) — an attribute write, a class
+  write of a class the fix adds, a destruction and a page replacement fail closed; an ordinary method
+  (`console.log`, `addEventListener`) through a holder the analyser cannot read is **not** a write of
+  the patched element → stays **written**.
+
+### 16.2 Construction D — the chain is recovered from the source (Scope 3, Scope 3b)
+
+A holder the script builds **in place** — `new Map([[k,img]])`, `new Set([img])`, `[img]`, a promise
+of a query — was read as a free name, so the write that emptied the alternative text of the patched
+element was judged benign. The chain is now recovered **from the source** by a bracket-aware backward
+walk (`chainBefore`), so the value resolver reads what the script actually builds.
+
+The **statement the chain belongs to** matters as much as the chain: a **condition** is not a part of
+the chain in front of it, so `if (cond) [img]` holds `img`, and the chain of `img` is `img` and not
+`if (cond) img`. The vocabulary that decides this is the **complete keyword set of the language**, not
+a list of statement shapes — a keyword that cannot be part of an expression ends the chain; a keyword
+that owns a group makes the group a condition.
+
+### 16.3 Construction E — the value the analyser cannot place is an unknown holder (Scope 3c)
+
+A **derived** holder — `[img].slice(0)`, `[img].map(…)`, `Array.from([img])`, `Object.values(…)`, a
+spread of a `Set`, `new Map([...]).get(k)` — was read as another value. The house `Array` global is
+modelled for this, and the **unmodelled-operation rule** follows from it: an operation the analyser
+cannot model must never read as *another value* — a receiver or an argument that carries an element
+makes the result an **unknown holder**, which fails closed on the dangerous surface.
+
+The scope is measured with its **false positives pinned** (rows 104–105): a **class write** through the
+holder stays written (the fix adds an attribute, not a class), and a **read** or a **mutation** that is
+not a write of the attribute the fix adds stays written.
+
+### 16.4 Construction F — the member the analyser cannot read (Scope 3d)
+
+A member of an object the analyser cannot read — an **object method**, a **class method**, a **class
+instance member** the class does not declare, and the **iterated** form of each — was read as a holder
+it read, so the write it carried was written although the script empties the patched element.
+
+Three root causes were traced with the writer's **own internals**:
+
+1. a value the analyser cannot place was reported as *another value* — the resolver had no branch for
+   it, so no write was produced at all;
+2. the assignment scanner read a **class field initializer** as an assignment, and its expression
+   swallowed the real binding that followed it, so the **layout** decided the verdict — the class body
+   is now blanked before the scan, not filtered after it;
+3. the statement vocabulary did not name `with`.
+
+The kind the fix produces is the house **`unknown`**, not `unreadable`: `unreadable` fails closed on
+**every** method, which would flip the ordinary-log twin, and `unknown` fails closed on the
+**dangerous surface** only — the rule of row 100.
+
+The scope's **fails-before proof** is **20 failures**, not 22: the shape of `23-H42` (an arrow method
+that returns the holder) was **already closed by Scope 3c** — an arrow is a member the analyser *can*
+read, so Scope 3c's carrier test already resolved the value it returns. A regression that cannot fail
+before the fix cannot prove the fix, so the count is reported as it measured: **20 new holes closed,
+and the two rows of `23-H42` are a permanent pin on a shape the previous scope closed** — the
+specialist kept the table the specification fixed rather than substitute a shape.
+
+### 16.5 Construction G — a name the script binds is the script's binding (Scope 3e)
+
+The platform globals (`Object`, `Reflect`, `Promise`, `document`, `Array`, `window`, `globalThis`) were
+read **before** the script's own bindings, so a script that binds one of those names had its binding
+ignored and the write that emptied the patched element was judged benign. In the language a binding in
+the script **shadows** the platform global, in every scope, for the whole script.
+
+The rule is **name-independent**: a name the script binds is the script's binding, and the platform
+global is the **fallback** for a name the script never binds. The global table may **not** grow, and no
+list of global names may be added anywhere.
+
+The fix inverts the precedence, so it creates a **new risk**: a **spurious** binding — a name inside a
+**string**, a **comment** or a **template literal** — could shadow a platform global and cost every
+ordinary repository that uses it its fix. The CTO measured that risk with a new probe (`probe-23ad`,
+8 pairs): **all eight are refused** on both trees, so the assignment scan does not match inside a
+string, a comment or a template literal — and the rows are **permanent regressions** of the scope, not
+oracles only.
+
+The analyser has **no scope model** — the bindings are kept by name, flat — so a script that binds a
+global name in one scope and uses the platform global in another is read through the script's binding
+in both. The direction is safe (the write through the script's binding fails closed on the dangerous
+surface, so the fix is refused rather than written); it is recorded as row 108.
+
+### 16.6 Construction H — the collection carries the element: its key, its default, its removed item and its callback (Scope 3f)
+
+A **collection** holds the element in more than one place, and each place was read as another value.
+
+- A **map's key** is a value the script holds as much as its value is: `carriesElement` read the
+  **values** only. The key of an entry is compared as the **string it evaluates to**, not as the
+  source text it is written as — so a key bound to a literal names the same entry.
+- A **parameter's default** is the value the parameter takes when the call site passes `undefined`
+  or passes nothing. The parameter list is a **bracket-aware region**, and the assignment scanner
+  must **not read it** — one blanking pass with Scope 3d's class bodies, never a second mechanism.
+- A **method that removes an item** (`pop`, `shift`) yields the **item**, not the remaining
+  collection.
+- A **callback the analyser cannot bind** leaves its parameters as **unknown holders**. The callback
+  is seen **structurally** — a function expression or an arrow passed as an argument — never by the
+  name of the method it is passed to. The rule does not ask *which* parameter carries the element
+  (for `reduce` it is the second, for `sort` both are): **every** parameter of a callback the
+  analyser cannot bind is an unknown holder.
+
+**The correction the CTO made after the landing.** The specialist added one rule its brief did not
+name — *a parameter whose default carries an element is an unknown holder* — to hold the
+`probe-23u` U14 row. The CTO measured the rule on **three trees** with two new probes
+(`probe-23aj`, `probe-23ak`) and **rejected** it:
+
+- It **opens a lost fix**. `function f(a=[img]){ for (const e of a) e.removeAttribute('alt') } f()`
+  reads **written** with the rule and **refused** without it. The write reaches the patched element
+  through the collection, so the fix is applied and the script destroys it at runtime — a **High**.
+- It **breaks the parity invariant**. A write that lands on a **collection** reaches no element at
+  runtime (the script throws). The direct form, the overridden-default form and the
+  parameter-without-default form are **written** on every tree; the rule made only the
+  default-parameter spelling **refused** — a holder changing the verdict of the write it carries.
+
+The rule was removed, the dead state it left (`this.defaults`) was deleted with it, and the refusal
+the Scope 3d landing carried turned out to be an **artefact of the truncated default** — not a rule.
+`probe-23u` U14 therefore moved **refused → written**, which is recorded as row 116 and pinned by the
+two permanent pairs `23-H105` (a `for-of` over a default parameter — **refused**) and `23-H106` (the
+write on the collection — **written**, and the direct form agrees).
+
+### 16.7 Construction I — the receiver that carries the element is an unknown holder (Scope 3g)
+
+An unmodelled operation whose receiver **carries an element** is a holder the analyser cannot place
+— for **every** receiver kind. Scope 3c exempted the **element** and the **document** on a premise
+the DOM contradicts: `Element.closest()` returns **the element itself** when it matches, and
+`document.images` is a collection of the document's images.
+
+The rule is the **carrier test** — *does the receiver carry an element?* — and it reaches every
+receiver kind. `closest` is closed because it is an unmodelled operation on an element that
+carries an element, not because `closest` is on a list.
+
+### 16.8 Construction J — the global reached through the global scope is the global it names (Scope 3e)
+
+The construction is the construction of the constructor it **names**: `new window.Set(…)` constructs
+the same `Set` as `new Set(…)`. The qualifier must be the **global scope** — a user object's member
+(`new foo.Set(…)`) is **not** the platform `Set`. The rule adds **no** global name, and the global
+table may not grow.
+
+### 16.9 Construction K — a method is a function the analyser can read (Scope 3h)
+
+A **method shorthand** (`const o = { m(){ … } }`) and a **class method** (`class C{ m(){ … } }`) are
+read as the functions they are: the call of a method is the call of that function — the value it
+returns — and its **parameters** are bound at the call site like any other function's parameters.
+
+Scope 3d closed the method-shorthand hole by making the whole member an **unknown** holder — the
+*fallback* of its rule rather than the rule itself. The consequence was a **fail-closed false
+positive**: a method whose body holds only a **free name** (`other` — a name the script never binds)
+was **refused**, where the **arrow** spelling of the same method was **written** and where the direct
+form (`other.removeAttribute('alt')`) is written. Two spellings of one method, two verdicts — and the
+real route answered **400** where it must answer **200**, so a legitimate script made the writer
+refuse a safe fix.
+
+The house already had the mechanism: `literalMethods` and `classMethods` parse a method body,
+`ScriptFunctions.resolve(callee)` resolves `o.m`, `C.m` and `new C().m`, and `elementBindings` already
+binds a method's parameters at the call site. The fix is to **read the member**, not to invent one.
+
+A **parameter the analyser cannot bind is an unknown holder** → fail closed on the dangerous surface. A
+method that returns a parameter bound to the patched element stays **refused**; a method that returns
+a parameter the analyser cannot place fails closed rather than reading as another value. The
+**ordinary surface stays open** (row 100): the ordinary log through a method stays **written**.
+
+The rule is the **shape of the member** — a method is a function — never a list of method names.
+
+### 16.10 What the CTO's own probes measured in this cycle
+
+| Probe | Cases | Result |
+|---|---|---|
+| the **derived** holders (`probe-23y`) | 15 | 15 / 15 refused |
+| the **globals** that build a collection (`probe-23z`) | 18 | 17 refused; **Z17** written — the clone control (a copy is another element) |
+| the **statement positions** (`probe-23w`) | 24 | 24 / 24 refused |
+| the hole matrix (`probe-23q`) | 12 | 11 refused; **Q11** written — a class write (the dangerous-surface scoping, row 100) |
+| the **read** side (`probe-23t`) | 4 | **R3** (a read) and **R4** (a mutation) written — neither is a write of the attribute the fix adds |
+| the **dynamic containers** (`probe-23m`) | 10 | 10 / 10 refused |
+| the **statement keywords** (`probe-23v`) | 8 | **V2** — a `with` statement — was the hole |
+| the **expression shapes** (`probe-23u`) | 18 | **U9** (an object method that returns the holder) and **U18** (a class field that holds the holder) were the holes; **U14** (the write on the collection a default parameter holds) is **written / written** — the CTO's measured correction (row 116): the write lands on a collection, so it reaches no element at runtime, and the direct form of the same write is written too |
+| the **class instance** and the **object method** (`probe-23w2`) | 10 | **W1, W2, W4, W6, W7, W10** were the holes; **W8** (the arrow method) was a hole on the Scope 3 + 3b tree but was **already closed by Scope 3c** — the arrow is a member the analyser *can* read, so the carrier test already resolved the value it returns |
+| the **layout** (`probe-23x`) | 6 | **X1, X6** were the holes — the layout decided the verdict |
+| the **iterated** form of the object and class method holes (`probe-23ab`) | 10 | **AB1, AB2, AB4, AB5, AB6, AB9** were the holes; **AB3** (the ordinary log) and **AB8** (the class write) stay written |
+| the **name the script binds** (`probe-23aa`) | 12 | **AA1–AA8, AA11** were the holes |
+| the **shapes around it** (`probe-23ac`) | 12 | **AC1–AC3, AC5–AC9** were the holes; **AC4** (a class write) and **AC10** (the utility family) stay written |
+| the **risk the fix creates** (`probe-23ad`) | 8 | 8 / 8 refused — a spurious binding does not shadow a platform global |
+| the **over-refusal** probe (`probe-23b`) | 27 | **27 / 27 green** |
+| the **twenty-second-review** matrix (`probe-23`) | 45 | **45 / 45 green** |
+| the **wide parity matrix** (`probe-23s`) | 60 | **0 divergences** |
+| the **collection's key** and the **parameter's default** (`probe-23ae`) | 18 | every shape was `written / written` on the shipped tree and on the Scope 3c tree |
+| the **shapes around them** (`probe-23af`) | 16 | **A3** (the values of the map are a string) and **B4** (the runtime throws) stay written |
+| the **default and the parameter list** (`probe-23ag`) | 10 | 10 / 10 refused |
+| the **five findings of the independent review** (`probe-23ah`) | 27 | **H2a–H2c, H3a–H3f, H4a–H4e, H5a–H5c, H6a–H6c refused**; the seven parity anchors: C1 **refused**, C2 **refused**, C3 **written**, C4 **written**, C5 **refused**, C6/C7 unchanged by this scope |
+| the **method body** (`probe-23ai`) | 11 | the harmful halves **refused**; the **free-name** benign halves **written** (they were refused before Scope 3h — the method shorthand and the class method disagreed with the arrow spelling); the **named-other** halves stay **refused**; the ordinary log stays **written**; the anchors C1 **refused**, C2 **refused**, C3 **written** |
+| the **default-parameter family and its parity with the direct form** (`probe-23aj`) | 10 | **AJ1, AJ2, AJ3, AJ4, AJ5, AJ6, AJ8 written / written** — the four spellings of a write that lands on a collection agree, and the write reaches no element; **AJ7** (the element itself), **AJ9** and **AJ10** (the write that reaches the element **through** the default) **refused / refused** |
+| the **dangerous surface of the default-parameter family** (`probe-23ak`) | 8 | **AK1–AK5 refused / refused** — the `forEach`, the `map`, the `for-of`, the index and the returned element all reach the element; **AK6, AK7, AK8 written / written** — the write on the collection itself reaches no element |
+
+### 16.11 The real-route evidence
+
+The CTO's route harness drives the actual `POST /api/github/create-pr` route with a mocked GitHub
+transport: a harmful case must answer **HTTP 400** with no write, no branch, no pull request and no
+audit trail; a benign case must answer **HTTP 200** with the write, the pull request and the audit
+trail.
+
+On the Scope 3c tree the harness is **25 green and 6 red**, and the six red cases are **exactly** the
+Scope 3d and Scope 3e harmful cases — so the oracle detects the open holes end to end. On the reviewed
+tree every case is green.
+
+The harness carries the review's five findings and the declaration case (R4) as well, so the oracle
+is the end-to-end proof of the whole family — **45 cases**, of which
+**22** are green on the reviewed tree.
+
+The harness uses a **free name** for its benign twins (`other` is never bound and no element carries
+that id), while the shipped regressions and the probes use a **named** other element
+(`document.getElementById('other')`). The two are different cases and they land on different sides —
+the named twin is refused (the name-based neutralisation reaches every element), the free-name twin is
+written (the write reaches no element at all). Both are pinned.
+
+**The case the oracle caught.** On the Scope 3c + 3d tree the oracle answered **9 reds**: eight were
+the open Scope 3e / 3f / 3g holes, and the ninth was a **benign twin** —
+`route-23-H7-benign-the-method-returns-another-value`, a method whose body holds a free name —
+answering **400** where it must answer **200**. Scope 3h closes it, and the reviewed tree answers
+**200** for that case.
+
+### 16.12 The gate suite on the reviewed tree
+
+| Check | Result |
+|---|---|
+| `npm run lint` | PASS — exit 0, 0 errors |
+| `npx tsc -p tsconfig.check.json --noEmit` | PASS — exit 0 |
+| `npx vitest run --coverage` | PASS — 54 files, **1526 / 1526** tests |
+| Coverage | PASS — 73.52 / 65.59 / 76.81 / 76.6 against 55 / 50 / 58 / 57 |
+| `npm run build` | PASS — exit 0, 116 static pages |
+| `npx playwright test --project=chromium` | PASS — 79 passed, 0 failed, 0 skipped |
+| `npm audit --audit-level=high` | PASS — exit 0, Critical 0 / High 0 (15 moderate advisories, all in the development tooling chain) |
+
+The two **residual boundaries** the cycle accepts are recorded in the state of record: a **map key
+the analyser cannot read** matches no entry (row 110), and a **callback parameter the analyser
+cannot bind** is an unknown holder whose accumulator is not an element (row 112) — a fail-closed
+false positive, **Low**, which does not open the gate by itself but is visible to the customer.
+
+Strix was **not** run for this cycle: every configured provider refuses the run (quota / EOL model /
+no credits), so no Strix result is claimed.
+
 ## 14. The twenty-first-cycle closure (V23)
 
 The twenty-first independent review produced **no verdict**: the reviewer died on a
