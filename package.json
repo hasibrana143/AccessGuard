@@ -119,6 +119,7 @@
     "vitest": "^4.1.11"
   },
   "overrides": {
+    "cross-spawn": "^7.1.2",
     "sharp": "^0.35.5",
     "postcss": "^8.5.18",
     "js-yaml": "^4.3.2",
