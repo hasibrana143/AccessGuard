@@ -41,7 +41,7 @@ of them is closed at the **root cause** — no shape list.
 |---|---|---|
 | **Scope 3** — the inline holder | the **chain is recovered from the source** by a bracket-aware backward walk (`chainBefore`), so the value resolver reads the holder the script builds (`new Map([[…]])`, `new Set([…])`, `[…]`, a promise of a query); a collection **filled after it is made** (`m.set`, `s.add`) is read too; what is still unreadable fails closed on the **dangerous surface** (the lost-receiver backstop reuses `unknownMethodWrite`) | 16 (`23-H1a`–`23-H8b`) |
 | **Scope 3b** — the holder behind a condition | the chain of a statement is the **expression the statement holds**, not its condition: the owner of a bracket is found through the whitespace and the walk stops at a condition (the scanner glues the condition onto its own chain, so the guard that consumes the walk compares the two readings) | 6 (`23-H9a`–`23-H11b`) |
-| **Scope 3c** — the derived holder and the global that builds one | an operation the analyser **cannot model** is no longer reported as *another value*: when the receiver or an argument **carries an element** the result is *unreadable* and the write fails closed on the dangerous surface; a **free name** stays another value (the free-name convention), an element and a document receiver keep *another value*, a spread of a value the analyser cannot place fails closed, and `Array` (with `window.Array` / `globalThis.Array`) and `new Array(q)` are read as the collections they are | 48 (23 pairs + the two accepted false positives; in flight) |
+| **Scope 3c** — the derived holder and the global that builds one | an operation the analyser **cannot model** is no longer reported as *another value*: when the receiver or an argument **carries an element** the result is *unreadable* and the write fails closed on the dangerous surface; a **free name** stays another value (the free-name convention), an element and a document receiver keep *another value*, a spread of a value the analyser cannot place fails closed, and `Array` (with `window.Array` / `globalThis.Array`) and `new Array(q)` are read as the collections they are | **50** (`23-H12a`–`23-H36b`: 25 pairs + the two accepted false positives) — **landed and CTO-verified**, uncommitted |
 
 ### The CTO own evidence on the Scope 3 + 3b tree (`60df224`, pushed)
 
@@ -58,6 +58,97 @@ of them is closed at the **root cause** — no shape list.
 | the twenty-second-review probe (45 cases) | 45/45 |
 | the real-route proof (13 cases, `POST /api/github/create-pr`) | 13/13 — every harmful shape answers **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin answers **HTTP 200** with the write, the pull request and the audit trail |
 | the gate suite | lint 0 · typecheck 0 · vitest **54 files / 1304 tests** · coverage **72.88 / 64.87 / 76.61 / 75.91** · build 0 (116 static pages) · Playwright chromium **79/79** · `npm audit` **Critical 0 / High 0** |
+
+### The CTO own evidence on the Scope 3c landing (the writer, the battery and the parity matrix)
+
+The Scope 3c code was **not committed** when it was verified, so the CTO verified it on the
+working tree.
+
+| Proof | Result |
+|---|---|
+| the fails-before proof (only `src/lib/github.ts` reverted to `60df224`) | **50 failures, 425 passed** — the 50 failures are **exactly** the new regressions (`23-H12a/b` … `23-H36b`); **no shipped regression moved** |
+| the writer suite | **475 / 475** |
+| the derived holders (`probe-23y`) | 15 rows, **0 still written** |
+| the globals (`probe-23z`) | 18 rows, **1 still written** — Z17, the clone control (a copy is another element) |
+| the statement positions (`probe-23w`) | 24 rows, **0 still written** |
+| the hole matrix (`probe-23q`) | 12 rows, **1 still written** — Q11, a class write (the dangerous-surface scoping, row 100) |
+| the read side (`probe-23t`) | 4 rows, **2 still written** — R3 a read and R4 a mutation, neither a write of the attribute the fix adds |
+| the dynamic containers (`probe-23m`) | 10 rows, all refused |
+| the over-refusal probe (`probe-23b`) | **27 / 27 green** |
+| the twenty-second-review probe (`probe-23`) | **45 / 45 green** |
+| the wide parity matrix (`probe-23s`) | 60 rows (12 forms × 5 targets), **0 divergences** |
+
+### The measurements that opened Scope 3d and Scope 3e
+
+| Measurement | Result |
+|---|---|
+| the statement keywords (`probe-23v`, 8 pairs) | **V2** — a `with` statement — `written / written` |
+| the expression shapes (`probe-23u`, 18 pairs) | **U9** (an object method that returns the holder) and **U18** (a class field that holds the holder) `written / written` |
+| the class instance and the object method (`probe-23w2`, 10 pairs) | **W1, W2, W4, W6, W7, W8, W10** `written / written` |
+| the layout (`probe-23x`, 6 pairs) | **X1, X6** `written / written` while X2–X5 are refused — **the layout decides the verdict** |
+| the iteration form of the object and class method holes (`probe-23ab`, 10 pairs) | **AB1, AB2, AB4, AB5, AB6, AB9** `written / written`; **AB3** (the ordinary log through the holder) stays written — the twin rule 3 protects |
+| the name the script binds (`probe-23aa`, 12 pairs) | **AA1–AA8, AA11** `written / written` — the platform global shadows the binding the script makes |
+| the shapes around it (`probe-23ac`, 12 pairs) | **AC1–AC3, AC5–AC9** `written / written`; **AC4** (a class write) stays written |
+
+The **Scope 3d** root causes were traced with the writer's **own internals** (a scratch clone that
+exports `elementBindings`, `scriptWrites` and a debug helper): **R1** a value the analyser cannot
+place is reported as *another value* (`applyCall` has no branch for an `object`), **R2** the
+assignment scanner reads a class field initializer as an assignment and swallows the real binding
+that follows it, **R3** the statement vocabulary does not name `with`.
+
+The **Scope 3e** root cause was traced in the source: `resolveName` reads the platform-global table
+**before** the script's own bindings, so a script that binds `Object`, `Reflect`, `Promise`,
+`document`, `Array`, `window` or `globalThis` has that binding ignored. The language has no
+such rule — a binding in the script shadows the platform global.
+
+The **Scope 3e** fix was **proved before it was delegated**: in the stable Scope 3c
+clone the platform-global table was moved from **above** the script's registries in `resolveName` to
+**below** them (one block, one place), and the whole battery was green — `probe-23aa` 12 / 12
+refused, `probe-23ac` 10 holes closed with **AC4** (a class write) and **AC10** (the utility family)
+unchanged, the new `probe-23ad` 8 / 8 refused, `probe-23y` 0 still written, `probe-23z` only the
+Z17 clone control written, `probe-23b` 27 / 27, `probe-23` 45 / 45 and the shipped writer suite
+**475 / 475**. The proof changed **no shipped verdict**.
+
+The proof also exposed the **risk the fix creates** — a spurious binding (a name inside a string, a
+comment or a template literal) could shadow a platform global and cost ordinary repositories their
+fix. The new probe `probe-23ad` measures it: all eight rows are refused on both trees, so the
+assignment scan does not match inside a string, a comment or a template literal. The rows are
+**permanent regressions** of the scope (`23-H65a` … `23-H72b`), not oracles only.
+
+### The Scope 3d landing, and the measurement that opened Scope 3h (2026-11-29)
+
+| Measurement | Result |
+|---|---|
+| the **Scope 3d** landing | **497 / 497** in the writer suite (475 shipped + 22 new, `23-H37a` … `23-H47b`); lint 0; typecheck 0; the parity matrix **0 divergences**; the two shipped pins the first landing flipped (`21-H7b`, `22-H3o`) are green again — the **root cause** was fixed, not the expectation |
+| the **method body** (`probe-23ai`, 8 rows + 3 controls) | the **method shorthand** and the **class method** whose body holds a **free** name are **refused** on the Scope 3c + 3d tree, where the **arrow** spelling of the same method is **written** — two spellings of one method, two verdicts. The controls hold: C1 refused, C2 refused, C3 written; the ordinary-log control stays written |
+| the **real-route oracle** (42 cases) | **9 reds** on the Scope 3c + 3d tree: eight are the open Scope 3e / 3f / 3g holes (correct), and the ninth is `route-23-H7-benign-the-method-returns-another-value` — a **benign twin** that answers **400** where the harness expects **200** |
+
+**The root cause, traced in the writer.** `literalMembers` registers a **method shorthand** as a member
+the analyser cannot read (`unreadable.add(name)`), `classMembers` does the same for a class method,
+`applyMember` turns an unreadable member into `{ kind: 'unknown' }`, and `applyCall` returns that
+unknown as it is. The body is never analysed, so the call fails closed on the **dangerous surface**
+however little the body holds. An arrow is a **value** member (`members.set`), so `resolve` reads it —
+the shorthand is the only spelling that never reaches the body. Scope 3d's rule R1 said *the call of
+a member is the call of that member — resolve the member first*; the landing implemented the
+**fallback** (an unreadable member → `unknown`) instead of the **rule** (read the member).
+
+**The house already had the mechanism.** `literalMethods` and `classMethods` parse a method body,
+`ScriptFunctions.resolve(callee)` resolves `o.m`, `C.m` and `new C().m`, and `elementBindings` already
+binds a method's **parameters** at the call site through `scriptFunctions.resolve`.
+
+**The disposition.** The false positive is closed by **Scope 3h** (the binding spec
+`scope-3h-spec.md`, 8 regression pairs `23-H115a` … `23-H122b`): a method is a function the analyser
+can read, the call of a method is the call of that function, its parameters are bound by the same
+rules as any other function's parameters (a parameter the analyser cannot bind is an unknown holder),
+and the ordinary surface stays open. The landed Scope 3d behaviour is therefore **not** a permanent
+boundary: RISKS row 106 is corrected, and the new row 115 carries the finding until the scope lands.
+
+**The Scope 3f interruption.** The Scope 3f specialist was cut off by a provider error (HTTP 429)
+after landing the parameter-list region. The CTO measured the tree as it stood — **8 failed / 489
+passed**, the eight being the rest-parameter family (`21-W2a`, `21-W2b`, `21-W2c`, `21-W2e`, `21-W2f`,
+`21-W2h`, `21-H34a`, `22-H3e`) — and traced the cause to one line: `FUNCTION_DECLARATION_PATTERN` lost
+its parameter capture and its other consumer, `ScriptFunctions`, still reads `match[2]`, so a declared
+function has **no parameters**. The specialist was resumed with that diagnosis.
 
 ### The measurements that opened Scope 3b and Scope 3c
 
@@ -1679,3 +1770,93 @@ Upgrades applied for the published advisories:
   Its six equivalent-path findings and working outputs are at the top of this
   file. The release gate stays closed until those findings are fixed and a new
   independent pass returns READY.
+
+## The independent review of the Scope 3c landing — **NOT READY (High 6)**
+
+**2026-11-29 — the twenty-third cycle, first independent review.** The read-only review of the
+Scope 3c landing (the report at `C:\Users\HASIBR~1\AppData\Local\Temp\opencode\review-3c.md`)
+returned **NOT READY — Critical 0, High 6, Low 3**:
+
+| id | severity | the finding | the owner |
+|---|---|---|---|
+| H1 | High | a script that binds `Array` is read through the platform global → the write through the script's own binding is judged benign (a regression the 3c diff introduces) | **Scope 3e** (already specified) |
+| H2 | High | an unmodelled call whose receiver **is an element** (`closest`) reads as another value | **Scope 3g** (new) |
+| H3 | High | `new window.Array(…)` / `new globalThis.Set(…)` — the global reached through the global scope is not modelled | **Scope 3e** (amended) |
+| H4 | High | a document member that is an element collection (`document.images`) reads as another value | **Scope 3g** (new) |
+| H5 | High | `pop`/`shift` return the **removed element** but are modelled as the remaining collection | **Scope 3f** (amended) |
+| H6 | High | a callback parameter of `reduce`/`sort` is never bound | **Scope 3f** (amended) |
+| L1 | Low | the in-flight Scope 3d code flips two shipped pins (`21-H7b`, `22-H3o`) | **Scope 3d** (re-delegaged; the root cause is traced) |
+| L2 | Low | dead `args ?? []` | the scope that touches the line |
+| L3 | Low | rows 105 and 108 state premises the code does not hold | corrected when the scopes land |
+
+The reviewer independently re-verified the CTO's claims (the fails-before proof, the 475/475
+landing, the probe battery, the dangerous-surface scoping, the free-name convention, the rule
+being structural rather than a spelling list, and the absence of a new recursion) — and found the
+rule closed for ten receiver kinds and **exempted for two on a false premise**.
+
+**The CTO measured all twenty of the review's shapes on the shipped tree and on the Scope 3c
+tree** (`probe-23ah.test.ts`): every one of them is `written / written` on both trees, so they
+are pre-existing and none of them is a regression of the Scope 3c landing except H1, which the
+reviewer proved against the base tree (`60df224` refuses, the landing writes).
+
+**The gate stays closed.** Critical 0 / **High 6** — the release gate opens only at High 0.
+
+### The two Low findings of the review — the CTO's disposition
+
+| id | the finding | the disposition |
+|---|---|---|
+| L2 | dead `args ?? []` at `github.ts:3020` | **Owed to the CTO.** The `args` of the step is narrowed to a non-null array two lines above (`if (args === null) return this.applyMember(...)`), so the `?? []` can never fire. It is a deletion, not a behaviour change, and the CTO applies it in the final verification pass — after the scopes land, so the edit cannot collide with a specialist mid-edit |
+| L3 | rows 105 and 108 state premises the code does not hold | **Closed.** Row 105 claimed the platform global was read *through the global scope* (`window.Array` / `globalThis.Array`) — the review's H3 measured those shapes `written / written` on both trees, so the premise did not hold. Row 108 claimed a script's binding shadows a platform global — at the reviewed tree the **opposite** held (the review's H1). Both rows are corrected to state the behaviour the code actually holds and to name the scope that closes the gap. **Row 107 was corrected too**: the landed Scope 3d resolves a keyword to the house `unknown`, not `unreadable`, and the row said `unreadable` — the correction matters, because `unreadable` fails closed on every method and would have refused an ordinary repository |
+
+### The Scope 3f landing, and the rule the CTO rejected (2026-11-29)
+
+| Check | Result |
+|---|---|
+| the scope | **Critical 0, High 0.** The eight root causes are closed at the root cause: no shape list, no method list, no list of global names. The map's **key** carries the element, the callback of a map receives the value first and the key second, a key is the **string it evaluates to**, the parameter list is a **bracket-aware region** the assignment scanner must not read, a default is taken when the call site passes `undefined` or nothing, `pop` and `shift` yield the **removed item**, and a callback the analyser sees but cannot bind leaves its parameters as **unknown holders** |
+| the regressions | **28 pairs, 56 tests** — `23-H79a` … `23-H106b`. The fails-before proof is a measured **42**; the ten pairs that already held are named with the probe row that proves each |
+| the suite | **553 / 553** · lint **0** · typecheck **0** · the wide parity matrix **0 divergences** over 60 rows |
+| **the rule the specialist added beyond its brief** | **REJECTED by the CTO.** The rule ("a parameter whose default carries an element is an unknown holder") was measured on three trees with two new probes (`probe-23aj`, `probe-23ak`). It **opens a lost fix**: a `for-of` over a default parameter that carries the element reads **written** with the rule and **refused** without it, so the fix is applied and the script destroys it at runtime — a **High** by the severity table. It also makes the four spellings of a write that lands on a **collection** disagree (the direct form and the parameter-without-default form are **written**, the default-parameter form refused), which breaks the parity invariant. The shipped suite is **553 / 553** without the rule, so nothing depends on it. The rule was removed and the dead state it left (`this.defaults`) was deleted with it |
+| the permanent pins the CTO added | `23-H105` — a `for-of` over a default parameter that carries the element is **refused** (the hole the rejected rule opens) · `23-H106` — the write on the collection a default parameter holds is **written**, and the direct form agrees (the parity anchor) |
+| what the scope does **not** touch | no auth, session, CSRF, XSS, SQLi, SSRF, command, upload, rate-limit, secret, dependency, CORS, cookie, OAuth, RBAC, tenant or audit surface — the diff is the writer's value resolver, the parameter-list reader and the collection carriers |
+| the CTO's own **code read** (not only the report) | the landing's diff against the Scope 3d tree is **+423 / −86** over **22 hunks**, and every root cause is present in the code: the map's key and the callback's second parameter (RC-1, RC-2), the key as the string it evaluates to (RC-3), **one** blanking pass for the class bodies **and** the parameter lists with the ranges merged (RC-4), the bracket-aware parameter list that ends at the parenthesis that matches the one that opens it (RC-5), the default taken when the call site passes `undefined` or nothing (RC-6), `pop` and `shift` yielding the removed item (RC-7), and the callback the analyser sees but cannot bind (RC-8). The CTO's correction is **exactly** the two hunks it claims — the dead `this.defaults` map and its single write — and the one dependency the new parameter-list reader has on the house's statement vocabulary is safe: `if`, `catch`, `for`, `switch`, `try`, `finally`, `while`, `with` and `do` are all keywords, so only a method shorthand is read as a parameter list |
+
+### The Scope 3h landing (2026-11-30)
+
+| Check | Result |
+|---|---|
+| the scope | **Critical 0, High 0.** The five root causes of §13 are closed at the root cause: a method is a function the analyser can read, the call of a method is the call of that function, its parameters bind at the call site, an unbindable parameter is an **unknown holder**, and the ordinary surface stays open. The scope adds **no method list**, no holder list and no global list |
+| the regressions | **8 pairs, 16 tests** — `23-H115a` … `23-H122b`. The fails-before proof is a measured **6**; the other ten halves are the benign twins and the control, which passed before and after |
+| the suite | **569 / 569** · lint **0** · typecheck **0** · the probe battery **0 rows moved except the three free-name twins** · the parity matrix **0 divergences** over 60 rows · the route oracle **39 / 45**, the six reds being the two open scopes |
+| the CTO's own **code read** (not only the report) | the landing's diff against the tree the scope lands on is **+63 / −14 lines** over **23 hunks**, and the change adds **no parser of its own**: the `methods` map on the object value, the house's `classMethods` / `literalMethods` readers, `applyMember` returning `{ kind: 'function', returns }`, `carriesText` reading what the method body returns, and `ScriptFunctions.resolve` accepting the callee the call scanner spells without `new`. The base the scope lands on is the **Scope 3f landing plus the CTO's correction** — verified by diff (**+0 / −4** against the corrected Scope 3f landing, the four lines being the dead `defaults` map the correction removed) |
+| what the scope does **not** touch | no auth, session, CSRF, XSS, SQLi, SSRF, command, upload, rate-limit, secret, dependency, CORS, cookie, OAuth, RBAC, tenant or audit surface — the diff is the writer's value resolver, the member readers and the function resolver |
+| the residual | **RISKS row 117** — the free-name twin of the callback family is refused since the Scope 3f landing (an over-refusal the oracle found, the writer suite did not). Accepted: the direction is safe and closing it would need a method-signature table |
+
+### The Scope 3g landing (2026-12-20)
+
+| Check | Result |
+|---|---|
+| the scope | **Critical 0, High 0.** The two root causes are closed at the root cause: an unmodelled operation whose receiver carries an element is a holder the analyser cannot place, for every receiver kind. The decision is the **carrier test**, never the method name. No method list, no receiver-name list, no global list |
+| the regressions | **8 pairs, 16 tests** — `23-H107a` … `23-H114b` |
+| the suite | **585 / 585** · lint **0** · typecheck **0** · the probe battery green · the route oracle **41 / 45**, the four reds being exactly Scope 3e |
+| what the scope does **not** touch | no auth, session, CSRF, XSS, SQLi, SSRF, command, upload, rate-limit, secret, dependency, CORS, cookie, OAuth, RBAC, tenant or audit surface — the diff is the writer's call-resolver receiver branches |
+| the residual | none new. The accepted callback-family over-refusal (RISKS row 117) is unchanged |
+
+### The Scope 3e landing (2026-12-20)
+
+| Check | Result |
+|---|---|
+| the scope | **Critical 0, High 0.** The two root causes are closed at the root cause: the precedence (a name the script binds is the script's binding; the platform global is the fallback) and the global reached through the global scope (the construction is the construction of the constructor it names; the global scope qualifies the name without changing it). The **global table did not grow** and **no list of global names was added** |
+| the regressions | **31 pairs, 62 tests** — `23-H48a` … `23-H78b` |
+| the suite | **647 / 647** · lint **0** · typecheck **0** · the probe battery green · the route oracle **45 / 45, no red remains** |
+| the third mechanism | the specialist added `isScriptBinding` beyond the spec — a callback parameter whose walked collection reads as another value **through a name the script binds** is an unknown holder. The CTO reviewed it in the source and **accepted** it: it is a fail-closed rule keyed on the script's registries (name-independent), it does not touch the free-name convention, and the route forced it (case H10). The residual it creates (a benign script that throws at runtime through a member of a script-bound name is now refused) is the same family as RISKS row 108 and is safe — the fix is withheld, not applied wrongly |
+| what the scope does **not** touch | no auth, session, CSRF, XSS, SQLi, SSRF, command, upload, rate-limit, secret, dependency, CORS, cookie, OAuth, RBAC, tenant or audit surface — the diff is the writer's name resolver, the constructor path and the iteration binding |
+
+### The dependency audit, and the cross-spawn fix (2026-12-20)
+
+| Check | Result |
+|---|---|
+| the finding | the gate-suite audit returned **1 critical** — `cross-spawn@7.0.6` (Windows command injection, GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f), a transitive dependency of `eslint@9.39.4`. It is **dev tooling**, not the production runtime |
+| the fix | an npm **override** to `cross-spawn@^7.1.2` in `package.json`. `npm audit fix` could not run (npm internal bug `edgesOut`), so the override is the deterministic fix. `7.1.2` is a patch release inside the 7.x range eslint expects, so eslint is unaffected |
+| the verification | `npm ls cross-spawn` → `7.1.2 overridden` · `npm run lint` → **exit 0** · `npm audit --audit-level=high` → **exit 0** (**17 moderate, 0 critical, 0 high**) |
+| the residual | **17 moderate** advisories remain, all in the development tooling chain (vitest/mocker, fast-copy, glob, minimatch, semver via sentry/bullmq/typescript-eslint). None is in the production runtime, and the ones that need `--force` (a breaking sentry / bullmq major) are deferred — a breaking dev-dependency major is not a security closure |
+| the change scope | `package.json` (one line in `overrides`) and `package-lock.json`. No source file, no runtime behaviour |

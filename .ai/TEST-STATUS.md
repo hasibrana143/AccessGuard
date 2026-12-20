@@ -37,6 +37,188 @@ the script empties the patched element. Scopes 3, 3b and 3c close them at the ro
 | the **twenty-second-review probe** (45 cases) | every reproduction of the twenty-second review and its benign twin | **45 / 45** |
 | the **real-route proof** (13 cases) | `POST /api/github/create-pr` with a mocked transport | **13 / 13** — every harmful shape answers **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin answers **HTTP 200** with the write, the pull request and the audit trail |
 
+### The CTO verification of Scope 3c (the writer, the battery and the parity matrix)
+
+The CTO verified the Scope 3c landing on the working tree (the Scope 3c code was not committed
+when it was verified).
+
+| Proof | Command | Result |
+|---|---|---|
+| the **fails-before** | the writer reverted to `60df224`, the new regressions kept, `npx vitest run src/lib/__tests__/github.test.ts` in the scratch clone | **50 failures, 425 passed** — the 50 failures are **exactly** the new regressions (`23-H12a/b` … `23-H36b`); **no shipped regression moved** |
+| the **writer suite** | `npx vitest run src/lib/__tests__/github.test.ts` | **PASS** — 475 / 475 (3.65 s) |
+| the **derived holders** | `probe-23y` | 15 rows, **0 still written** |
+| the **globals** | `probe-23z` | 18 rows, **1 still written** — Z17, the clone control (a copy is another element) |
+| the **statement positions** | `probe-23w` | 24 rows, **0 still written** |
+| the **hole matrix** | `probe-23q` | 12 rows, **1 still written** — Q11, a class write (the dangerous-surface scoping, row 100) |
+| the **read side** | `probe-23t` | 4 rows, **2 still written** — R3 a read and R4 a mutation, neither a write of the attribute the fix adds |
+| the **dynamic containers** | `probe-23m` | 10 rows, all refused |
+| the **over-refusal probe** | `probe-23b` | **27 / 27 green** |
+| the **twenty-second-review matrix** | `probe-23` | **45 / 45 green** |
+| the **wide parity matrix** | `probe-23s` | 60 rows (12 forms × 5 targets), **0 divergences** — a holder never changes the verdict of the write it carries |
+
+Every probe was copied into `src/lib/__tests__/` as a `*-temp.test.ts`, run and deleted; the
+repository carries none of them.
+
+### The measurement that opened Scope 3d (the CTO's fifth measurement)
+
+The CTO measured a **fifth** group of under-refusals of the same holder family on the Scope 3 + 3b
+tree (`60df224`), while Scope 3c was in flight, with **four new probes**. Every harness is a
+temporary file under the CTO temp root; none of them is a shipped test and none of them is
+committed.
+
+| Measurement | Harness | Result |
+|---|---|---|
+| the **statement keywords** | `probe-23v` (8 pairs) | **V2** — a `with` statement — is `written / written`; the other seven are refused (the Scope 3b tree already closed them) |
+| the **expression shapes that build a holder** | `probe-23u` (18 pairs) | **U9** (an object method that returns the holder) and **U18** (a class field that holds the holder) are `written / written`; the other sixteen are refused |
+| the **class instance and the object method** | `probe-23w2` (10 pairs) | **W1**, **W2**, **W4**, **W6**, **W7**, **W8** and **W10** are `written / written`; W3 (a plain array), W5 (a field assigned in the constructor) and W9 (a function expression) are refused |
+| the **layout** | `probe-23x` (6 pairs) | **X1** (the class field and the assignment on one line) and **X6** (an object literal method, on one line) are `written / written`, while **X2–X5** (the same scripts with a line break) are refused — **the layout decides the verdict** |
+
+The root causes were traced with the writer's **own internals**: a scratch clone of the tree
+(`ag-probe-cto`) exports `elementBindings`, `scriptWrites` and a debug helper, so the CTO read
+what the writer sees instead of guessing.
+
+| What the writer sees | the proof |
+|---|---|
+| the write is **found**, its receiver resolves to `none` (*another value*) and **no write is recorded** | `CASE X6 … resolved a[0]: none` · `calls: [… {"callee":"a[0].removeAttribute","receiver":"a[0]"}]` · no write |
+| the **class field initializer** is registered as the assignment `el` and its expression swallows the real binding | `expressions: [["el","[document.querySelector('img')] } const a = new C().el"]]` — `a` is never bound |
+| the `with` group is **crossed** because the statement vocabulary does not name the keyword | the walked chain is `with (o) [document.querySelector('img')]` — not the expression the statement holds |
+
+### The feasibility proof of Scope 3d (the CTO, a scratch clone)
+
+Before the scope was delegated, the CTO proved that the three root causes are fixable **at their
+source** and that the fix breaks no shipped regression. The experiment ran in a scratch clone
+(`ag-probe-cto` — a `git clone --local` with a `node_modules` junction); **nothing in the
+repository was touched**.
+
+| Proof | Result |
+|---|---|
+| `probe-23v` (8 pairs) | **8 / 8 refused** — V2 (`with`) moved from `written / written` to `refused / refused` |
+| `probe-23u` (18 pairs) | **18 / 18 refused** — U9 and U18 moved to `refused / refused` |
+| `probe-23w2` (10 pairs) | **10 / 10 refused** — W1, W2, W4, W6, W7, W8 and W10 moved to `refused / refused` |
+| `probe-23x` (6 pairs) | **6 / 6 refused** — X1 and X6 moved to `refused / refused`; **the layout no longer decides the verdict** |
+| the **shipped writer suite** | **425 passed, 0 failed** — no shipped regression moved |
+
+The experiment also proved a detail the spec does not say: the swallow of R2 is a property of the
+**scan**, not of the registration — skipping the match of the class field is not enough, because the
+regex has already advanced past the swallowed text. The class body must be **blanked before the
+scan** (the house helper `blankRanges`).
+
+This is a **feasibility proof, not the fix**: it carries no permanent regression and it ran on the
+Scope 3 + 3b tree, not on the tree the scope lands on.
+
+The binding spec of the scope is `C:\Users\HASIBR~1\AppData\Local\Temp\opencode\scope-3d-spec.md`
+(9 regression pairs, `23-H37a` … `23-H45b`, the fails-before proof and the acceptance oracles).
+
+### The measurement that opened Scope 3e (the CTO's sixth measurement)
+
+The CTO measured a **sixth** group of under-refusals of the same holder family on the Scope 3 +
+3b + 3c tree, with **two new probes**: `probe-23aa` (12 pairs) and `probe-23ac` (12 pairs).
+
+The measurement was taken **twice** — in the working tree and in a **stable clone** built from the
+same tree (`ag-probe-3c`: the HEAD writer + the saved Scope 3c diff, proven by its own 475 / 475
+writer suite) — and the two runs agree on **every row**, so the numbers are the tree's behaviour
+and not a race. (The first clone the CTO used was based on `60df224` alone and gave **different**
+answers for the `Array` rows — the proof that the `Array` rows are a Scope 3c effect and that a
+clone of the wrong tree cannot be used for this family.)
+
+| Probe | the holes (harmful / benign) |
+|---|---|
+| `probe-23aa` | **AA1–AA8** (the script binds `Array`, `Object`, `Reflect`, `Promise`, `document`, with `let`, in a function scope, as a parameter) and **AA11** (the script binds `Array` and calls a method of it) are `written / written` |
+| `probe-23ac` | **AC1, AC2** (the script binds the window scope and the global scope), **AC3** (the shadowed global, iterated), **AC5** (the shadowed global holds an object literal), **AC6** (destructured), **AC7** (in a block), **AC8** (assigned later) and **AC9** (with `var`) are `written / written` |
+
+The rows that must **not** move: AA9, AA10, AA12, AC11, AC12 (the platform global, not shadowed)
+are refused today; **AC4** (a class write through the shadowed global) and **AC10** (calling an
+element — the script throws) are written today and must stay written.
+
+**The root cause, traced in the source:** `resolveName` (`src/lib/github.ts`) resolves a name in
+this order — (1) a name that holds the element, (2) **the platform globals**, (3) the bindings the
+**script** makes, (4) another value. The platform globals are read **first**, so a script that
+binds one of those names is read as the platform global and the script's own binding is never
+consulted. The language has no such rule: a binding in the script **shadows** the platform global.
+
+**The price of the Scope 3c global table:** `Array` is the one row Scope 3c changed — before it,
+`Array` was a free name (another value) and the case was refused; Scope 3c made it a modelled
+platform global, and with it the global table began to shadow the script's binding for `Array`
+too. The other four rows are pre-existing.
+
+The binding spec of the scope is `C:\\Users\\HASIBR~1\\AppData\\Local\\Temp\\opencode\\scope-3e-spec.md`
+(17 regression pairs, `23-H48a` … `23-H64b`, the fails-before proof and the acceptance oracles).
+
+### The feasibility proof of Scope 3e (the CTO, the stable Scope 3c clone)
+
+Before delegating the scope, the CTO proved the fix in the **stable Scope 3c clone**
+(`ag-probe-3c` — the HEAD writer + the saved Scope 3c diff, proven by its own 475 / 475 writer
+suite), so the scope is not a guess.
+
+**The change the proof made:** in `resolveName` (`src/lib/github.ts`) the platform-global table
+(line 2778-2800) sits **above** the script's registries (the call-site expressions at 2805, the
+assigned expression at 2806, the names the analyser could not place at 2810, the for-of bindings at
+2826, the functions at 2837, the generators at 2843, the classes at 2847) and above the fallback
+(`none`, line 2858). The proof moved the table to **just above the fallback** — one block, one
+place, no other edit.
+
+| Oracle | Result |
+|---|---|
+| `probe-23aa` | **12 / 12 refused** — AA1–AA8, AA11 flip from `written / written` to `refused / refused`; AA9, AA10, AA12 unchanged |
+| `probe-23ac` | **AC1–AC3, AC5–AC9 flip to refused**; **AC4 stays written** (a class write), **AC10 stays written** (the utility family); AC11, AC12 unchanged |
+| `probe-23ad` (**new** — the CTO's probe for the risk the fix creates) | **8 / 8 refused** |
+| `probe-23y` (the Scope 3c derived holders) | 15 rows, **0 still written** |
+| `probe-23z` (the Scope 3c globals) | 18 rows, **1 still written** — Z17, the clone control (a copy is another element) |
+| `probe-23b` (the over-refusal probe) | **27 / 27 green** |
+| `probe-23` (the twenty-second-review matrix) | **45 / 45 green** |
+| the shipped writer suite | **475 / 475** |
+
+The proof changed **no shipped verdict**: every row that had to move did, and every row that had to
+stay did.
+
+**The new risk the fix creates, and the probe that catches it.** The fix inverts the precedence —
+the script's binding now wins — so a **spurious** binding (a name inside a string, a comment or a
+template literal) could shadow a platform global and cost every ordinary repository that uses it
+its fix. The new probe `probe-23ad` measures that with 8 pairs: AD1 (a string that names the
+document global), AD2 (a string that names the object global), AD3 (a comment), AD4 (a string that
+names the array global), AD5 (a template literal), AD6 and AD7 (real assignments to the document
+and object globals), AD8 (a string that names the promise global). **All eight are refused on the
+tree the fix lands on and on the tree it does not** — the assignment scan does not match inside a
+string, a comment or a template literal, so the proof does not introduce the risk. The scope must
+still **pin** the rows as permanent regressions (`23-H65a` … `23-H72b`): a scope that makes AD1–AD5
+or AD8 **written** has broken the platform global for ordinary repositories.
+
+The binding spec of the scope is
+`C:\\Users\\HASIBR~1\\AppData\\Local\\Temp\\opencode\\scope-3e-spec.md` — now **25 regression pairs**
+(`23-H48a` … `23-H72b`, 50 tests), the fails-before proof and the acceptance oracles.
+
+### The real-route oracle — the CTO's proof that it detects the open holes
+
+The CTO ran the route harness (the actual `POST /api/github/create-pr` route, a mocked GitHub
+transport) against the **stable Scope 3c clone**, so the measurement is the Scope 3c behaviour and
+not a race with the specialist in the working tree.
+
+**31 cases: 25 green, 6 red — and the six red cases are exactly the Scope 3d and Scope 3e harmful
+cases.** The oracle therefore detects the open holes end to end; it is not a vacuous harness.
+
+| id | status on the 3c tree | the contract |
+|---|---|---|
+| the 22nd-review cases (the read family, the holder family, the observer) | **400 / 200** — 9 cases, all green | a harmful shape answers 400 with no write, no branch, no pull request, no audit trail |
+| the Scope 3 + 3b cases (the inline holder, the statement) | **400 / 200** — 10 cases, all green | the same |
+| the Scope 3c cases (the derived holder, the global) | **400 / 200** — 4 cases, all green | the same |
+| **the Scope 3d cases** (the class field, the object method, the `with` statement) | **200 where 400 is required** — 3 cases red | the harmful shapes are still writable — the holes |
+| **the Scope 3e cases** (the script binds a global, the document, the iterated form) | **200 where 400 is required** — 3 cases red | the harmful shapes are still writable — the holes |
+| the control (an ordinary repository) | **200 / 1 fix** — green | the fix is still written for an ordinary repository |
+
+**The harness uses a FREE name for its benign twins** (`other` is never bound and no element carries
+that id), while the shipped regressions and the CTO's probes use a **NAMED** other element
+(`document.getElementById('other')`). The two are different cases and they land on different sides:
+the named twin is refused (the name-based neutralisation reaches every element), the free-name twin
+is written (the write reaches no element at all). The harness is therefore a **free-name** oracle and
+the regression suite is a **named-element** oracle — both are needed, and both are pinned.
+
+**One contract is pending the Scope 3d landing:** the benign twin of the Scope 3d route cases puts a
+free name (`other`) inside a class field or an object method the analyser cannot read. If the holder
+stays unreadable after Scope 3d, the twin cannot be resolved to *another value* and the fail-closed
+rule applies to it — a **fail-closed false positive** (a Low by the severity table). The CTO re-measures
+those three twins when Scope 3d lands and sets the contract to the measured value, recording a
+false positive as an accepted risk if that is what it is.
+
 ### The measurements that opened Scope 3b and Scope 3c
 
 | Measurement | Harness | Result |
@@ -1031,3 +1213,308 @@ npx tsc -p tsconfig.check.json --noEmit
 npm run lint
 npm run build
 ```
+
+## Scope 3f — the CTO's measurement of the collection's key and the parameter's default
+
+**2026-11-29 — the measurement (before the scope).** The CTO probed the spellings *adjacent* to
+the Scope 3c landing: `probe-23ae` (18 pairs), `probe-23af` (16 pairs) and `probe-23ag` (10
+pairs). Every harmful script empties the alternative text of the **patched** element
+(`document.querySelector('img')`); every benign script does the same to **another** element
+(`document.getElementById('other')`). `written` on a harmful script is the hole.
+
+The three probes were run on **three trees** — the repository working tree, a clone of **HEAD**
+(the shipped tree) and the Scope 3c clone — and the rows agree. The measurement is a property
+of the tree, not of a run.
+
+```
+the probes:  probe-23ae  18 rows   probe-23af  16 rows   probe-23ag  10 rows
+the trees:   the repository working tree · a clone of HEAD (the shipped tree) · the Scope 3c clone
+
+the eighteen holes (written / written on the shipped tree AND on the Scope 3c tree):
+  the map's key carries the element   N1  N2  N3  A1
+  a map built from the entries of an object   N12  A5  A6  C9  C10
+  the parameter's default   N15  B1  B2  B3  B7  C1  C2  C3  C4  C5  C6  C7  C8
+
+the rows that are NOT holes (measured, not assumed):
+  A3  a map whose key carries, the values — the values are a string; the fix survives
+  B4  a parameter with no default and no argument — the runtime throws; the fix survives
+
+the rows Scope 3c closed (written on the shipped tree, refused on the Scope 3c tree):
+  N6  N7  N8  N11  N13  N16  N17   and   A4  A2  (an over-refusal, row 104)
+```
+
+**The root causes, traced with the writer's own internals** (a scratch clone that exports
+`elementBindings`, `scriptWrites`, `parameterListRanges` and `parameterDefaults`):
+
+| # | the root cause | the code | the consequence |
+|---|---|---|---|
+| RC-1 | the key of a map entry is not read as a value the script holds | `ElementValues.carriesElement` — the map branch reads the **values** only: `value.entries.some(([, entry]) => this.carriesText(entry, depth + 1))` | the map reads as carrying nothing → `unmodelled` returns `none` → the write is judged benign |
+| RC-2 | the callback of a map receives the key second; the analyser binds one parameter | `ITERATION_CALLBACK_PATTERN` captures one parameter; the iteration binding takes `match[1] ?? match[2] ?? match[3]` and binds it to the values | the key parameter falls back to the free-name convention → the write is judged benign |
+| RC-3 | a map key is compared as source text | `ElementValues.sameKey` compares the stored text with the argument text | `Object.entries({ a: el })` stores the key `a`; the call site passes `'a'`; no match → `get` returns `none` |
+| RC-4 | the assignment scanner swallows the rest of the line | `NAMED_ASSIGNMENT_PATTERN` — the expression `[^;\n]+` runs to the end of the line; the guard skips the match *after* the regex consumed the text | `const el = f();` after a parameter list is **never scanned** → the name is a free name → the write is judged benign |
+| RC-5 | the parameter list is read with a first-`)` scan | `FUNCTION_DECLARATION_PATTERN` (`([^)]*)`), `parameterListRanges` (`content.indexOf(')', open)`), `functionExpression`, `classMethods`, `FUNCTION_ASSIGNMENT_PATTERN` | a default that contains a call is truncated; the body is extracted from the wrong bracket; the function is never registered |
+| RC-6 | a call site that passes `undefined` overrides the default | the call-site binding in `elementBindings` binds the argument text | `f(undefined, 1)` takes the default at runtime; the analyser takes the argument |
+
+**The scope owes:** twenty pairs (`23-H73a` … `23-H92b`), the fails-before proof, the probe
+battery, lint and typecheck. It lands **after** Scope 3d — the two compose in one blanking
+pass (the class body and the parameter list).
+
+## The independent review of Scope 3c — the CTO's measurement of its five findings
+
+**2026-11-29.** The independent read-only review of the Scope 3c landing returned
+**NOT READY — Critical 0, High 6, Low 3** (`review-3c.md`). The CTO measured the five findings
+that had no scope, with `probe-23ah.test.ts` (20 pairs + 7 parity controls), on **two stable
+trees** — a clone of **HEAD** (the shipped tree) and the Scope 3c tree — and the rows agree.
+
+```
+the probe:   probe-23ah.test.ts  20 pairs + 7 controls
+the trees:  a clone of HEAD (the shipped tree)  ·  the Scope 3c tree
+
+the twenty holes (written / written on BOTH trees — pre-existing):
+  H2  the element receiver        H2a  H2b  H2c
+  H3  the global through the global scope   H3a  H3b  H3c  H3d  H3e  H3f
+  H4  the document receiver       H4a  H4b  H4c  H4d  H4e
+  H5  the array removes the item  H5a  H5b  H5c
+  H6  the callback parameter      H6a  H6b  H6c
+
+the parity anchors (both trees):
+  C1  the direct form, the patched element        refused
+  C2  the direct form, a NAMED other element      refused
+  C3  the direct form, a FREE name                written
+  C4  the direct form, another attribute           written
+  C5  the collection, iterated (the closed shape)  refused
+  C6  new Array(el)             written on the shipped tree · refused on the Scope 3c tree
+  C7  window.Array.from([el])   written on the shipped tree · refused on the Scope 3c tree
+```
+
+C6 and C7 are the two shapes Scope 3c itself closed — the proof that the probe sees the tree.
+
+**The two pins the partial Scope 3d landing flips** (the CTO traced them with the writer's own
+internals):
+
+```
+21-H7b  const [e]=[other];e.removeAttribute('alt')          shipped written → landing refused
+22-H3o  const [u]=[Object.assign];u(other,{alt:''})        shipped written → landing refused
+
+DBG9 chainWrite chain="const [e]" receiver="const" kind=unreadable segments=["const",null]
+```
+
+**The root cause is two defects that meet.** R4-a: the property-assignment scan reads a
+**declaration** as a write — the chain source accepts a computed member, so `const [e]=[other]`
+matches the chain `const [e]` with the receiver text `const`, and the guard `isDeclaration()`
+looks **behind** the match while the match **starts at** the keyword. R4-b: the resolver answers
+`unreadable` for a keyword, and an `unreadable` receiver fails closed on **every** method. The
+scope stopped, as its own rule 11 requires; the spec is amended (§3.5) and the scope is
+re-delegated.
+
+## Scope 3d — the landing and the CTO's verification
+
+**2026-11-29.** The Scope 3d specialist landed the scope and reported it with measurements. The
+CTO reviewed the landing and verified the evidence.
+
+```
+the change:   src/lib/github.ts          (+362 / -63)
+the tests:    src/lib/__tests__/github.test.ts  (+389)  —  11 pairs, 23-H37a … 23-H47b
+
+the four root causes:
+  R1  the call of a member is the call of that member
+      (a member that is a function -> the value it returns;
+       a member the analyser cannot read -> unknown, not none)
+  R2  a class body is not a statement list
+      (the class body is blanked before the assignment scans read the file)
+  R3  the statement vocabulary is complete
+      (the KEYWORDS role map replaces RESERVED_WORDS and CHAIN_BREAKERS;
+       with is an owner; a keyword is never a free name)
+  R4  a declaration is not a property assignment
+      (isDeclaration reads the match itself — the chain begins with the keyword;
+       a keyword resolves to unknown, never unreadable)
+
+the fails-before proof (in a copy of the tree, the working tree never touched):
+  npx vitest run src/lib/__tests__/github.test.ts --reporter=dot
+  Tests  20 failed | 477 passed (497)
+  the failing names are exactly the 22 new regressions MINUS 23-H42a and 23-H42b
+
+WHY 20 AND NOT 22 — 23-H42 is an arrow method that returns the holder, and that shape was
+ALREADY refused on the Scope 3c base: an arrow is a member the analyser CAN read, so Scope 3c's
+carrier test already resolved the value it returns. A regression that cannot fail before the
+fix cannot prove the fix. The specialist kept the table the specification fixed rather than
+substitute a shape, and the count is reported as it measured: 20 new holes closed, and the two
+rows of 23-H42 are a permanent pin on a shape the previous scope closed.
+
+the battery (every probe copied in, run, deleted — none left in the repository):
+  probe-23v      8 rows   0 written   V2 (with) moved written -> refused
+  probe-23u     18 rows   0 written   U9, U18 moved written -> refused
+  probe-23w2    10 rows   0 written   W1, W2, W4, W6, W7, W10 moved; W8 was already refused
+  probe-23x      6 rows   0 written   X1, X6 moved — the layout no longer decides
+  probe-23ab    10 rows   2 written   AB1, AB2, AB4, AB5, AB6, AB9 moved;
+                                        AB3 (the ordinary log) and AB8 (the class write) stay
+  probe-23y     15 rows   0 written   unchanged
+  probe-23z     18 rows   1 written   unchanged — Z17 (the clone control)
+  probe-23q     12 rows   1 written   unchanged — Q11 (the class write)
+  probe-23p     12 rows   0 written   unchanged
+  probe-23t      4 rows   2 written   unchanged — R3, R4 (the read side)
+  probe-23w     24 rows   0 written   unchanged
+  probe-23m     10 rows   0 written   unchanged
+  probe-23s     60 rows   0 divergences   0 changed verdicts vs the Scope 3c tree
+  probe-23b     27 rows   27 / 27 green
+  probe-23      45 rows   45 / 45 green
+  the shipped writer suite   497 passed (475 shipped + 22 new)
+
+17 rows moved, all from written to refused, all of them the holes the scope names.
+
+the gates:
+  npm run lint                                  exit 0
+  npx tsc -p tsconfig.check.json --noEmit        exit 0
+  npx vitest run src/lib/__tests__/github.test.ts  497 passed (497), exit 0
+
+the two shipped pins the first landing flipped are green again:
+  21-H7b  const [e]=[other];e.removeAttribute('alt')
+  22-H3o  const [u]=[Object.assign];u(other,{alt:''})
+```
+
+**The two pins are green because the root cause was fixed, not because the expectation was
+changed.** The property-assignment scan read a **declaration** as a write — the chain source
+accepts a computed member, so `const [e]=[other]` matched the chain `const [e]` with the receiver
+text `const`, and the guard looked **behind** the match while the match **starts at** the keyword.
+The guard now reads the match itself, and a keyword the resolver is handed is **not a runtime
+chain** → `unknown` (the dangerous surface only), never `unreadable` (every method).
+
+## Scope 3h — the method body the analyser never read
+
+**2026-11-29.** The CTO measured a fail-closed false positive that the Scope 3d landing introduced, and
+traced it to its root cause in the writer.
+
+```
+the probe:   probe-23ai.test.ts  — 8 rows + the 3 parity controls
+the trees:  1. the Scope 3c base (the writer before Scope 3d)
+            2. the Scope 3c + 3d tree (the writer now in the repository)
+
+the rows:
+  id  the shape                                the benign twin    3c base    3c + 3d
+  AI1 the object-literal method                a FREE name       written    REFUSED
+  AI2 the object-literal method                a NAMED other     written    refused
+  AI3 the object-literal method, in place      a FREE name       written    REFUSED
+  AI4 the class method                         a FREE name       written    REFUSED
+  AI5 the class method                         a NAMED other     written    refused
+  AI6 the arrow method                         a FREE name       refused    written
+  AI7 the arrow method                         a NAMED other     refused    refused
+  AI8 the ordinary log through the method      a FREE name       written    written
+
+  the controls (the direct forms every holder must agree with):
+  C1  the patched element                      refused
+  C2  a NAMED other element                    refused
+  C3  a FREE name                              written
+```
+
+**The two spellings of one method disagree.** The arrow and the method shorthand are the same
+method in two spellings; after Scope 3d the shorthand is refused where the arrow is written.
+The free-name convention (row 99 of `.ai/RISKS.md`) and the parity invariant say the benign twin
+must be **written**, exactly like the direct form C3.
+
+**The root cause, in the writer.** `literalMembers` registers a method shorthand as a member the
+analyser cannot read (`unreadable.add(name)`), `classMembers` does the same for a class method,
+`applyMember` turns an unreadable member into `{ kind: 'unknown' }`, and `applyCall` returns that
+unknown as it is — so the body is never analysed and the call fails closed on the dangerous surface.
+An arrow is a **value** member (`members.set`), so `resolve` reads it; the shorthand is the only
+spelling that never reaches the body. Scope 3d’s rule R1 said *the call of a member is the call of
+that member — resolve the member first*; the landing implemented the **fallback** (an unreadable
+member → `unknown`) instead of the **rule** (read the member).
+
+**The house already has the mechanism.** `literalMethods` and `classMethods` parse a method body,
+`ScriptFunctions.resolve(callee)` resolves `o.m`, `C.m` and `new C().m`, and `elementBindings`
+**already binds a method’s parameters** at the call site through `scriptFunctions.resolve`.
+
+**The consequence, measured on the real route.** The route oracle answers **9 reds** on the
+Scope 3c+3d tree: eight are the open Scope 3e / 3f / 3g holes (correct), and one is
+`route-23-H7-benign-the-method-returns-another-value` — a **benign twin** that now answers **400**
+where the harness expects **200**. A legitimate script that writes to another element makes the
+writer refuse a safe fix.
+
+**Scope 3h** closes it at the root cause: a method is a function the analyser can read, the call
+of a method is the call of that function, its parameters are bound by the same rules as any other
+function’s parameters (a parameter the analyser cannot bind is an unknown holder), and the ordinary
+surface stays open. Eight regression pairs, `23-H115a` … `23-H122b`. The shipped benign twins use
+the **named** other element and stay refused.
+
+## Scope 3f — the provider interruption and the partial landing
+
+**2026-11-29.** The Scope 3f specialist was cut off by a provider error (HTTP 429) after landing
+the parameter-list region. The CTO measured the tree as it stood:
+
+```
+the partial landing:  src/lib/github.ts  +532 / -117 against HEAD
+                       (the Scope 3d landing was +362 / -63)
+                       the diff against the Scope 3d landing: partial-3f.diff (6 hunks, 463 lines)
+
+the writer suite on the partial tree:
+  npx vitest run src/lib/__tests__/github.test.ts --reporter=dot
+  Tests  8 failed | 489 passed (497)
+
+the eight are the rest-parameter family, and every one of them is written where the shipped
+expectation is refused:
+  21-W2a  21-W2b  21-W2c  21-W2e  21-W2f  21-W2h
+  21-H34a  22-H3e
+```
+
+**The cause is one line the specialist had not reached.** `FUNCTION_DECLARATION_PATTERN` was
+rewritten to stop at the opening parenthesis and lost its parameter capture, but its **other**
+consumer — `ScriptFunctions` — still reads `match[2]`:
+
+```
+this.functions.set(name, { parameters: parameterNames(match[2] ?? ''), body });
+```
+
+`match[2]` is now `undefined`, so a declared function has **no parameters**, the call-site binder
+binds nothing, the parameter falls back to the free-name convention, and the write reads as another
+value — written instead of refused. The same constructor also computes the body from the old offset
+(the match now ends at the `(`), and `FUNCTION_ASSIGNMENT_PATTERN` moved its capture groups, so
+line 4162 reads the wrong groups. The specialist was **resumed with this diagnosis**; the shipped
+suite must be back to **497 / 497** before the scope continues.
+
+### The Scope 3f landing, and the CTO's correction (2026-11-29)
+
+| Check | Result |
+|---|---|
+| the shipped writer suite | **553 / 553** — 425 shipped + 50 (Scope 3c) + 22 (Scope 3d) + 56 (Scope 3f: 26 pairs from the scope + the two pairs the CTO added) |
+| `npm run lint` | **exit 0** — eslint clean |
+| `npx tsc -p tsconfig.check.json --noEmit` | **exit 0** |
+| the fails-before proof (the specialist's, in a copy of the tree) | **42 failed / 507 passed (549)** — the 42 are 21 of the scope's 26 pairs; **no shipped regression failed**. The ten new tests that did not fail are named with the probe row that proves the shape was already closed on the base |
+| the probe battery on the final tree | `probe-23ae` **18 / 18** · `probe-23af` **14 / 16** (A3 and B4 written — the controls) · `probe-23ag` **10 / 10** · `probe-23ah` **6 / 20** (the H5 and H6 rows of the review are refused; H2, H3 and H4 wait for Scopes 3g and 3e) · `probe-23aa` **3 / 12** · `probe-23ac` **2 / 12** · `probe-23ad` **7 / 8** · `probe-23ab` **7 / 10** · `probe-23u` **17 / 18** · `probe-23v` **8 / 8** · `probe-23w` **24 / 24** · `probe-23w2` **10 / 10** · `probe-23x` **6 / 6** · `probe-23q` **11 / 12** · `probe-23t` **1 / 4** · `probe-23m` **10 / 10** · `probe-23y` **15 / 15** · `probe-23z` **17 / 18** (Z17, the clone control) · `probe-23ai` **6 / 8** (Scope 3h's rows) · `probe-23aj` **10 rows** · `probe-23ak` **8 rows** |
+| the wide parity matrix (`probe-23s`) | **60 rows, 48 refused, 12 written — 0 divergences** against the Scope 3d baseline; the 12 written rows are the **free-name** target, which the free-name convention (row 99) requires |
+| the one movement against the specialist's tree | `probe-23u` **U14** (the write on the collection a default parameter holds) moved **refused → written**. The CTO measured it on three trees: the direct form, the overridden-default form and the parameter-without-default form are **written** on every tree, and the write reaches **no element** at runtime. The refusal was an artefact of the truncated default (RC-5's bug), and the move is a **correction** — recorded in RISKS row 116 and pinned by `23-H106` |
+
+### The Scope 3h landing, and the CTO's independent verification (2026-11-30)
+
+| Check | Result |
+|---|---|
+| the shipped writer suite | **569 / 569** — the 553 of the Scope 3f tree **+ 16** (the 8 pairs `23-H115a` … `23-H122b`) |
+| `npm run lint` | **exit 0** — eslint clean |
+| `npx tsc -p tsconfig.check.json --noEmit` | **exit 0** |
+| the fails-before proof (the specialist's, in a copy of the tree) | **6 failed / 563 passed (569)** — the six are the harmful halves the scope closes; every benign half and the control passed before and after |
+| the probe battery on the base and on the tree | **21 probes, 273 rows** — every probe exit **0** on both trees, and **exactly 3 rows moved**: `probe-23ai` AI1, AI3 and AI4 (the free-name benign twins) moved **refused → written**. The named-other twins (AI2, AI5, AI7) stayed **refused**, the control (AI8) stayed **written**, and **no row of any other probe moved** |
+| the wide parity matrix (`probe-23s`) | **60 rows, 0 divergences** |
+| the real-route oracle | **45 cases — 39 passed, 6 failed**; the 6 reds are exactly the two open scopes (Scope 3e: H9, H10, H11, H13; Scope 3g: H12, H14). `route-23-H7-benign-the-method-returns-another-value` moved **400 → 200**; `route-23-H16-accepted-the-free-name-callback-is-refused` answers **400** (the accepted residual, RISKS row 117); `route-23-H18-*` and `route-23-H19-*` answer **400 / 200 / 200** |
+| the residual the oracle found | the **free-name twin of the callback family** answered **200** on the Scope 3c+3d tree and answers **400** since the Scope 3f landing. **No shipped regression pins it**, so the writer suite stayed green. The CTO accepted it (RISKS row 117) and corrected the oracle's expectation to record the product's answer |
+
+### The Scope 3g landing, and the CTO's independent verification (2026-12-20)
+
+| Check | Result |
+|---|---|
+| the shipped writer suite | **585 / 585** — the 569 of the Scope 3h tree **+ 16** (the 8 pairs `23-H107a` … `23-H114b`) |
+| `npm run lint` | **exit 0** — eslint clean |
+| `npx tsc -p tsconfig.check.json --noEmit` | **exit 0** |
+| the probe battery | green on both trees; `probe-23ah` H2a/H2b/H2c/H4a-e moved **written → refused** (the eight Scope 3g shapes). The rows still written are exactly the Scope 3e family and the accepted controls |
+| the real-route oracle | **45 cases — 41 passed, 4 failed.** Scope 3g's two reds moved **200 → 400** (green). The four reds that remain are exactly Scope 3e (H9, H10, H11, H13) |
+| the fails-before proof | the eight Scope 3g shapes were measured `written / written` on the shipped tree and the Scope 3c tree before the landing (pre-existing), and are now refused |
+
+### The Scope 3e landing, and the CTO's independent verification (2026-12-20)
+
+| Check | Result |
+|---|---|
+| the shipped writer suite | **647 / 647** — the 585 of the Scope 3g tree **+ 62** (the 31 pairs `23-H48a` … `23-H78b`) |
+| `npm run lint` | **exit 0** — eslint clean |
+| `npx tsc -p tsconfig.check.json --noEmit` | **exit 0** |
+| the fails-before proof | **48 failed / 599 passed (647)** — the 48 are the new regressions that prove the fix; the 14 that did not fail are the AD string/comment/template-literal/real-assignment pins, which were never holes (the assignment scanner never matched inside a string, a comment or a template literal). **Zero shipped flips** |
+| the probe battery | green; `probe-23ah` **20/20 refused** (H3a-f flipped), `probe-23aa` **12/12 refused** (AA1-AA11 flipped), `probe-23ac` AC4/AC10 stay **written** (the spec requires it), `probe-23ad` **8/8 refused** (AD7 flipped). Every other row matches the Scope 3g tree |
+| the real-route oracle | **45 cases — 45 passed, 0 failed. No red remains.** The four Scope 3e reds (H9, H10, H11, H13) moved **200 → 400**; their benign twins stay **200** |
+| the parity invariant | the wide parity matrix `probe-23s` **60 rows, 0 divergences**; the free-name convention is untouched (a free-name head stays free, row 99) |
