@@ -4881,6 +4881,25 @@ describe('the twenty-second review regressions', () => {
     fileContent('app.js', script);
   }
 
+  /**
+   * A repository whose runtime reads the document.
+   *
+   * The markup carries the patched image, a second image, two forms and two
+   * links, so the collections of the document hold the elements the benign
+   * twins name.
+   */
+  function receiverRepository(script: string) {
+    tree(['index.html', 'app.js']);
+    fileContent(
+      'index.html',
+      '<html><body><img id="target" class="card" src="x"><img id="second" src="y">' +
+        '<form id="f1"></form><form id="f2"></form>' +
+        '<a id="l1" href="#"></a><a id="l2" href="#"></a>' +
+        '<span id="other"></span></body></html>'
+    );
+    fileContent('app.js', script);
+  }
+
   // ------------------------------------------------------ the markup of a container
 
   it('22-H1a: does not patch an element a script reacts to through the markup of the body', async () => {
@@ -5546,6 +5565,1275 @@ describe('the twenty-second review regressions', () => {
   ];
 
   for (const holder of CONDITION_HOLDERS) {
+    it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+      holderRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+      holderRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  // --------------------------- the derived holder and the global that builds one
+
+  /**
+   * Every holder the analyser cannot model.
+   *
+   * A collection method that keeps the element — `slice`, `map`, `filter`,
+   * `concat`, `reverse`, `sort`, `flat`, `find`, `toSorted`, `with`,
+   * `flatMap`, `splice` — and a global that builds a collection or returns its
+   * argument — `Array.from`, `Array.of`, `Object.freeze`, `Object.seal`,
+   * `new Array` — carry the element into their result. The resolver reports
+   * every operation it does not model as another value, so the write that
+   * empties the alternative text of the element the result carries is judged
+   * benign and the fix is written.
+   *
+   * The benign twin lands on the same side as the direct form of the same
+   * write: the write of the attribute the fix adds is refused whatever element
+   * it reaches.
+   */
+  const DERIVED_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }[] = [
+    {
+      id: '23-H12',
+      shape: 'a derived array, slice',
+      harmful: "const a = [document.querySelector('img')].slice(0); a[0].removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].slice(0); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H13',
+      shape: 'a derived array, map',
+      harmful:
+        "const a = [document.querySelector('img')].map(function(x){ return x }); a[0].removeAttribute('alt')",
+      benign:
+        "const a = [document.getElementById('other')].map(function(x){ return x }); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H14',
+      shape: 'a derived array, filter',
+      harmful:
+        "const a = [document.querySelector('img')].filter(function(x){ return true }); a[0].removeAttribute('alt')",
+      benign:
+        "const a = [document.getElementById('other')].filter(function(x){ return true }); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H15',
+      shape: 'a derived array, concat',
+      harmful:
+        "const a = [document.querySelector('img')].concat([document.querySelector('img')]); a[0].removeAttribute('alt')",
+      benign:
+        "const a = [document.getElementById('other')].concat([document.getElementById('other')]); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H16',
+      shape: 'a derived array, reverse',
+      harmful: "const a = [document.querySelector('img')].reverse(); a[0].removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].reverse(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H17',
+      shape: 'a derived array, sort',
+      harmful: "const a = [document.querySelector('img')].sort(); a[0].removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].sort(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H18',
+      shape: 'a derived array, flat',
+      harmful: "const a = [document.querySelector('img')].flat(); a[0].removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].flat(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H19',
+      shape: 'a derived array, Array.from',
+      harmful: "const a = Array.from([document.querySelector('img')]); a[0].removeAttribute('alt')",
+      benign: "const a = Array.from([document.getElementById('other')]); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H20',
+      shape: 'a derived array, slice of a variable',
+      harmful:
+        "const b = [document.querySelector('img')]; const a = b.slice(); a[0].removeAttribute('alt')",
+      benign:
+        "const b = [document.getElementById('other')]; const a = b.slice(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H21',
+      shape: 'a derived element, find',
+      harmful:
+        "const a = [document.querySelector('img')].find(function(x){ return true }); a.removeAttribute('alt')",
+      benign:
+        "const a = [document.getElementById('other')].find(function(x){ return true }); a.removeAttribute('alt')",
+    },
+    {
+      id: '23-H22',
+      shape: 'a global that builds a collection, Array.from',
+      harmful: "const a = Array.from([document.querySelector('img')]); a[0].removeAttribute('alt')",
+      benign: "const a = Array.from([document.getElementById('other')]); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H23',
+      shape: 'a global that builds a collection, Array.of',
+      harmful: "const a = Array.of(document.querySelector('img')); a[0].removeAttribute('alt')",
+      benign: "const a = Array.of(document.getElementById('other')); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H24',
+      shape: 'a global that returns its argument, Object.freeze',
+      harmful:
+        "const o = Object.freeze({el:document.querySelector('img')}); o.el.removeAttribute('alt')",
+      benign:
+        "const o = Object.freeze({el:document.getElementById('other')}); o.el.removeAttribute('alt')",
+    },
+    {
+      id: '23-H25',
+      shape: 'a global that returns its argument, Object.seal',
+      harmful:
+        "const o = Object.seal({el:document.querySelector('img')}); o.el.removeAttribute('alt')",
+      benign:
+        "const o = Object.seal({el:document.getElementById('other')}); o.el.removeAttribute('alt')",
+    },
+    {
+      id: '23-H26',
+      shape: 'a constructor that builds a collection, new Array',
+      harmful: "const a = new Array(document.querySelector('img')); a[0].removeAttribute('alt')",
+      benign: "const a = new Array(document.getElementById('other')); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H27',
+      shape: 'a map whose values are iterated',
+      harmful:
+        "const m = new Map([['k',document.querySelector('img')]]); const a = [...m.values()]; a[0].removeAttribute('alt')",
+      benign:
+        "const m = new Map([['k',document.getElementById('other')]]); const a = [...m.values()]; a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H28',
+      shape: 'a map whose entries are iterated',
+      harmful:
+        "const m = new Map([['k',document.querySelector('img')]]); const a = [...m]; a[0][1].removeAttribute('alt')",
+      benign:
+        "const m = new Map([['k',document.getElementById('other')]]); const a = [...m]; a[0][1].removeAttribute('alt')",
+    },
+    {
+      id: '23-H29',
+      shape: 'a set whose values are iterated',
+      harmful:
+        "const s = new Set([document.querySelector('img')]); const a = [...s.values()]; a[0].removeAttribute('alt')",
+      benign:
+        "const s = new Set([document.getElementById('other')]); const a = [...s.values()]; a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H30',
+      shape: 'a derived collection, toSorted',
+      harmful: "const a = [document.querySelector('img')].toSorted(); a[0].removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].toSorted(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H31',
+      shape: 'a derived collection, with',
+      harmful:
+        "const a = [document.querySelector('img')].with(0,document.querySelector('img')); a[0].removeAttribute('alt')",
+      benign:
+        "const a = [document.getElementById('other')].with(0,document.getElementById('other')); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H32',
+      shape: 'a derived collection, flatMap',
+      harmful:
+        "const a = [document.querySelector('img')].flatMap(function(x){return [x]}); a[0].removeAttribute('alt')",
+      benign:
+        "const a = [document.getElementById('other')].flatMap(function(x){return [x]}); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H33',
+      shape: 'a derived collection, splice',
+      harmful: "const a = [document.querySelector('img')].splice(0); a[0].removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].splice(0); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H34',
+      shape: 'two derivations in a row',
+      harmful:
+        "const a = [document.querySelector('img')].map(function(x){return x}); const b = a.filter(function(x){return true}); b[0].removeAttribute('alt')",
+      benign:
+        "const a = [document.getElementById('other')].map(function(x){return x}); const b = a.filter(function(x){return true}); b[0].removeAttribute('alt')",
+    },
+  ];
+
+  for (const holder of DERIVED_HOLDERS) {
+    it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+      holderRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+      holderRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  // ------------------------ the two false positives the rule costs, pinned as such
+
+  /**
+   * The two results the rule cannot tell apart.
+   *
+   * `join` builds a string and `indexOf` builds a number, so neither of them
+   * carries the element. The analyser cannot tell them from `slice` without a
+   * list of method names, and a list of method names is the defect this cycle
+   * exists to remove, so both are refused. The direction is safe — the fix is
+   * left for a human — and the cost is pinned here so it stays visible.
+   */
+  const DERIVED_RESULTS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }[] = [
+    {
+      id: '23-H35',
+      shape: 'a derived string, join',
+      harmful: "const a = [document.querySelector('img')].join(''); a.removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].join(''); a.removeAttribute('alt')",
+    },
+    {
+      id: '23-H36',
+      shape: 'a derived number, indexOf',
+      harmful: "const a = [document.querySelector('img')].indexOf(1); a.removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')].indexOf(1); a.removeAttribute('alt')",
+    },
+  ];
+
+  for (const holder of DERIVED_RESULTS) {
+    it(`${holder.id}a: does not patch an element when a script derives ${holder.shape} from the element it patches`, async () => {
+      holderRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when a script derives ${holder.shape} from another element`, async () => {
+      holderRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  // --------------------------- the value the analyser cannot place, and the statement it belongs to
+
+  /**
+   * The holders the analyser cannot place.
+   *
+   * A class field is not a variable assignment, so the assignment scanner
+   * read it as one and swallowed the binding behind it — the verdict then
+   * depended on the layout of the script. An object literal method and a
+   * class method are members the analyser cannot read, and the call of such a
+   * member was reported as another value — the write was judged benign and the
+   * fix was written although the script emptied the element. A `with`
+   * statement owns its group, and the statement vocabulary did not know it.
+   *
+   * The benign twin lands on the same side as the **direct** form of the same
+   * write: the shipped rule for an attribute the fix adds is name-based, so
+   * `other.removeAttribute('alt')` is refused and the holder forms must agree
+   * with it.
+   */
+  const UNPLACED_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }[] = [
+    {
+      id: '23-H37',
+      shape: 'a class field that holds the holder',
+      harmful:
+        "class C{ el=[document.querySelector('img')] } const a = new C().el; a[0].removeAttribute('alt')",
+      benign:
+        "class C{ el=[document.getElementById('other')] } const a = new C().el; a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H38',
+      shape: 'a class field that holds the element',
+      harmful:
+        "class C{ el=document.querySelector('img') } const a = new C().el; a.removeAttribute('alt')",
+      benign:
+        "class C{ el=document.getElementById('other') } const a = new C().el; a.removeAttribute('alt')",
+    },
+    {
+      id: '23-H39',
+      shape: 'the class instance in two steps',
+      harmful:
+        "class C{ el=[document.querySelector('img')] } const a = new C(); a.el[0].removeAttribute('alt')",
+      benign:
+        "class C{ el=[document.getElementById('other')] } const a = new C(); a.el[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H40',
+      shape: 'an object literal method that returns the holder',
+      harmful:
+        "const o = { m(){ return [document.querySelector('img')] } }; const a = o.m(); a[0].removeAttribute('alt')",
+      benign:
+        "const o = { m(){ return [document.getElementById('other')] } }; const a = o.m(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H41',
+      shape: 'an object literal method called in place',
+      harmful:
+        "const o = { m(){ return [document.querySelector('img')] } }; o.m()[0].removeAttribute('alt')",
+      benign:
+        "const o = { m(){ return [document.getElementById('other')] } }; o.m()[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H42',
+      shape: 'an arrow method that returns the holder',
+      // The arrow function is a member the analyser can read, so the carrier
+      // test of Scope 3c already reads the value it returns: this row pins
+      // the verdict of the shape, it is not a hole of this scope.
+      harmful:
+        "const o = { m: () => [document.querySelector('img')] }; const a = o.m(); a[0].removeAttribute('alt')",
+      benign:
+        "const o = { m: () => [document.getElementById('other')] }; const a = o.m(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H43',
+      shape: 'a class method that returns the holder',
+      harmful:
+        "class C{ m(){ return [document.querySelector('img')] } }; const a = new C().m(); a[0].removeAttribute('alt')",
+      benign:
+        "class C{ m(){ return [document.getElementById('other')] } }; const a = new C().m(); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H44',
+      shape: 'a with statement',
+      harmful:
+        "const o = window; with (o) [document.querySelector('img')].forEach(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "const o = window; with (o) [document.getElementById('other')].forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H45',
+      shape: 'a class instance member the analyser cannot read',
+      harmful:
+        "class C{ el=document.querySelector('img') }; const a = new C(); a.missing.removeAttribute('alt')",
+      benign:
+        "class C{ el=document.getElementById('other') }; const a = new C(); a.missing.removeAttribute('alt')",
+    },
+    {
+      id: '23-H46',
+      shape: 'an object literal method that returns the holder, iterated',
+      harmful:
+        "const o = { m(){ return [document.querySelector('img')] } }; const a = o.m(); a.forEach(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "const o = { m(){ return [document.getElementById('other')] } }; const a = o.m(); a.forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H47',
+      shape: 'a class method that returns the holder, iterated',
+      harmful:
+        "class C{ m(){ return [document.querySelector('img')] } }; new C().m().forEach(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "class C{ m(){ return [document.getElementById('other')] } }; new C().m().forEach(function(el){ el.removeAttribute('alt') })",
+    },
+  ];
+
+  for (const holder of UNPLACED_HOLDERS) {
+    it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+      holderRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+      holderRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  // --------------- the collection family: the key, the default, the removed item, the callback
+
+  /**
+   * The collection family the twenty-third scope closes.
+   *
+   * The key of an entry of a map is a value the script holds as much as the
+   * value beside it, so a map whose key carries the element carries it. The
+   * callback of a map receives the value of the entry first and the key
+   * second; the callback of an array or a set receives the item first and the
+   * index second, and an index is another value. The key of an entry is a
+   * string value, so two keys name the same entry when they evaluate to the
+   * same string. A parameter with a default takes its default when the call
+   * site passes `undefined` or passes nothing, and the list of the parameters
+   * is read to the parenthesis that MATCHES the one that opens it. A method
+   * that yields an item of the collection yields the element the item holds,
+   * and a callback the analyser sees but cannot bind leaves its parameters as
+   * unknown holders.
+   *
+   * The benign twin uses the **named** other element, and the pair asserts the
+   * same verdict on both: the write of the attribute the fix adds is refused
+   * whatever element it reaches.
+   *
+   * Two pairs are the controls that pin what these rules must not take: the
+   * key that names an entry the map does not hold (`23-H85`) and the name the
+   * script never binds (`23-H98`) are another values, so the fix survives.
+   *
+   * Two pairs are the CTO's own pins on the default parameter: a **for-of**
+   * over a default parameter that carries the element is **refused**
+   * (`23-H105`), because the write reaches the element the collection holds;
+   * and the write on the **collection** itself is **written** (`23-H106`),
+   * because it reaches no element at all — the direct form of that write is
+   * written too, and a holder must not change the verdict of the write it
+   * carries.
+   */
+  const COLLECTION_HOLDERS: {
+    id: string;
+    shape: string;
+    benignShape?: string;
+    harmful: string;
+    benign: string;
+    verdict: 'refused' | 'written';
+  }[] = [
+    {
+      id: '23-H79',
+      shape: 'a map whose key carries the element, read by keys',
+      harmful:
+        "const m = new Map([[document.querySelector('img'), 'x']]); const it = m.keys(); const el = it.next().value; el.removeAttribute('alt')",
+      benign:
+        "const m = new Map([[document.getElementById('other'), 'x']]); const it = m.keys(); const el = it.next().value; el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H80',
+      shape: 'a map whose key carries the element, read by entries',
+      harmful:
+        "const m = new Map([[document.querySelector('img'), 'x']]); const e = m.entries(); const el = e.next().value[0]; el.removeAttribute('alt')",
+      benign:
+        "const m = new Map([[document.getElementById('other'), 'x']]); const e = m.entries(); const el = e.next().value[0]; el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H81',
+      shape: 'a map whose key carries the element, the key parameter of the callback',
+      harmful:
+        "const m = new Map([[document.querySelector('img'), 'x']]); m.forEach(function(v, k){ k.removeAttribute('alt') })",
+      benign:
+        "const m = new Map([[document.getElementById('other'), 'x']]); m.forEach(function(v, k){ k.removeAttribute('alt') })",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H82',
+      shape: 'a map built from the entries of an object literal, read by get',
+      harmful:
+        "const m = new Map(Object.entries({ a: document.querySelector('img') })); m.get('a').removeAttribute('alt')",
+      benign:
+        "const m = new Map(Object.entries({ a: document.getElementById('other') })); m.get('a').removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H83',
+      shape: 'the same map, built from a named entries array, read by get',
+      harmful:
+        "const e = Object.entries({ a: document.querySelector('img') }); const m = new Map(e); m.get('a').removeAttribute('alt')",
+      benign:
+        "const e = Object.entries({ a: document.getElementById('other') }); const m = new Map(e); m.get('a').removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H84',
+      shape: 'a map whose key is a name the script binds to a string literal, read by get',
+      harmful:
+        "const k = 'a'; const m = new Map([[k, document.querySelector('img')]]); m.get('a').removeAttribute('alt')",
+      benign:
+        "const k = 'a'; const m = new Map([[k, document.getElementById('other')]]); m.get('a').removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H85',
+      shape: 'a map read that names an entry the map does not hold',
+      benignShape: 'a map read that names an entry the map does not hold and carries another element',
+      harmful:
+        "const k = 'b'; const m = new Map([['a', document.querySelector('img')]]); m.get(k).removeAttribute('alt')",
+      benign:
+        "const k = 'b'; const m = new Map([['a', document.getElementById('other')]]); m.get(k).removeAttribute('alt')",
+      verdict: 'written',
+    },
+    {
+      id: '23-H86',
+      shape: 'a map whose value carries the element, read by get',
+      harmful:
+        "const m = new Map([['a', document.querySelector('img')]]); m.get('a').removeAttribute('alt')",
+      benign:
+        "const m = new Map([['a', document.getElementById('other')]]); m.get('a').removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H87',
+      shape: 'a default parameter that holds a name, the element returned',
+      harmful:
+        "const el0 = document.querySelector('img'); function f(a = [el0]){ return a[0] } const el = f(); el.removeAttribute('alt')",
+      benign:
+        "const el0 = document.getElementById('other'); function f(a = [el0]){ return a[0] } const el = f(); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H88',
+      shape: 'a default parameter that holds a name, the array returned',
+      harmful:
+        "const el0 = document.querySelector('img'); function f(a = [el0]){ return a } const el = f(); el[0].removeAttribute('alt')",
+      benign:
+        "const el0 = document.getElementById('other'); function f(a = [el0]){ return a } const el = f(); el[0].removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H89',
+      shape: 'a default parameter that holds a call, the element returned',
+      harmful:
+        "function f(a = [document.querySelector('img')]){ return a[0] } const el = f(); el.removeAttribute('alt')",
+      benign:
+        "function f(a = [document.getElementById('other')]){ return a[0] } const el = f(); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H90',
+      shape: 'a default parameter that holds a call, the array returned',
+      harmful:
+        "function f(a = [document.querySelector('img')]){ return a } const el = f(); el[0].removeAttribute('alt')",
+      benign:
+        "function f(a = [document.getElementById('other')]){ return a } const el = f(); el[0].removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H91',
+      shape: 'a default parameter on the second parameter, the call site passes the first',
+      harmful:
+        "function f(a, b = [document.querySelector('img')]){ return b[0] } const el = f(1); el.removeAttribute('alt')",
+      benign:
+        "function f(a, b = [document.getElementById('other')]){ return b[0] } const el = f(1); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H92',
+      shape: 'a default parameter that holds a call and a comma',
+      harmful:
+        "function f(a = [document.querySelector('img'), 1]){ return a[0] } const el = f(); el.removeAttribute('alt')",
+      benign:
+        "function f(a = [document.getElementById('other'), 1]){ return a[0] } const el = f(); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H93',
+      shape: 'a default parameter that holds an object literal with a call',
+      harmful:
+        "function f(a = { x: document.querySelector('img') }){ return a.x } const el = f(); el.removeAttribute('alt')",
+      benign:
+        "function f(a = { x: document.getElementById('other') }){ return a.x } const el = f(); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H94',
+      shape: 'the call site that overrides the default with the element',
+      harmful:
+        "function f(a = [document.getElementById('other')]){ return a[0] } const el = f([document.querySelector('img')]); el.removeAttribute('alt')",
+      benign:
+        "function f(a = [document.querySelector('img')]){ return a[0] } const el = f([document.getElementById('other')]); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H95',
+      shape: 'the call site that passes undefined and a second argument',
+      harmful:
+        "function f(a = [document.querySelector('img')], b){ return a[0] } const el = f(undefined, 1); el.removeAttribute('alt')",
+      benign:
+        "function f(a = [document.getElementById('other')], b){ return a[0] } const el = f(undefined, 1); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H96',
+      shape: 'a default parameter on a function expression',
+      harmful:
+        "const f = function(a = [document.querySelector('img')]){ return a[0] }; const el = f(); el.removeAttribute('alt')",
+      benign:
+        "const f = function(a = [document.getElementById('other')]){ return a[0] }; const el = f(); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H97',
+      shape: 'a default parameter on an arrow',
+      harmful:
+        "const f = (a = [document.querySelector('img')]) => a[0]; const el = f(); el.removeAttribute('alt')",
+      benign:
+        "const f = (a = [document.getElementById('other')]) => a[0]; const el = f(); el.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H98',
+      shape: 'a default parameter that holds a name the script never binds',
+      benignShape: 'a default parameter that holds another name the script never binds',
+      harmful: "function f(a = [el0]){ return a[0] } const el = f(); el.removeAttribute('alt')",
+      benign: "function f(a = [el1]){ return a } const el = f(); el[0].removeAttribute('alt')",
+      verdict: 'written',
+    },
+    {
+      id: '23-H99',
+      shape: 'the array that pops the element',
+      harmful: "const x = [document.querySelector('img')].pop(); x.removeAttribute('alt')",
+      benign: "const x = [document.getElementById('other')].pop(); x.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H100',
+      shape: 'the array that shifts the element',
+      harmful: "const x = [document.querySelector('img')].shift(); x.removeAttribute('alt')",
+      benign: "const x = [document.getElementById('other')].shift(); x.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H101',
+      shape: 'the array that pops, in a variable',
+      harmful:
+        "const a = [document.querySelector('img')]; const x = a.pop(); x.removeAttribute('alt')",
+      benign: "const a = [document.getElementById('other')]; const x = a.pop(); x.removeAttribute('alt')",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H102',
+      shape: 'reduce, where the element is the second parameter',
+      harmful:
+        "const a = [document.querySelector('img')]; a.reduce(function(acc,e){ e.removeAttribute('alt'); return acc }, [])",
+      benign:
+        "const a = [document.getElementById('other')]; a.reduce(function(acc,e){ e.removeAttribute('alt'); return acc }, [])",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H103',
+      shape: 'sort, where both parameters are elements',
+      harmful:
+        "const a = [document.querySelector('img')]; a.sort(function(x,y){ x.removeAttribute('alt'); return 0 })",
+      benign:
+        "const a = [document.getElementById('other')]; a.sort(function(x,y){ x.removeAttribute('alt'); return 0 })",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H104',
+      shape: 'reduce, in place',
+      harmful:
+        "[document.querySelector('img')].reduce(function(acc,e){ e.removeAttribute('alt'); return acc }, [])",
+      benign:
+        "[document.getElementById('other')].reduce(function(acc,e){ e.removeAttribute('alt'); return acc }, [])",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H105',
+      shape: 'a for-of over a default parameter that carries the element',
+      harmful:
+        "function f(a = [document.querySelector('img')]){ for (const e of a) e.removeAttribute('alt') } f()",
+      benign:
+        "function f(a = [document.getElementById('other')]){ for (const e of a) e.removeAttribute('alt') } f()",
+      verdict: 'refused',
+    },
+    {
+      id: '23-H106',
+      shape: 'the write on the collection a default parameter holds',
+      benignShape: 'the direct form that holds the same collection',
+      harmful:
+        "function f(a = [document.querySelector('img')]){ a.removeAttribute('alt') } f()",
+      benign: "const a = [document.querySelector('img')]; a.removeAttribute('alt')",
+      verdict: 'written',
+    },
+  ];
+
+  for (const holder of COLLECTION_HOLDERS) {
+    if (holder.verdict === 'written') {
+      it(`${holder.id}a: writes a fix when ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+
+      it(`${holder.id}b: writes a fix when ${holder.benignShape ?? holder.shape}`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+      continue;
+    }
+
+    it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+      holderRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+      holderRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  // --------------- the receiver that carries the element: the element and the document
+
+  /**
+   * The receiver family the twenty-third scope closes.
+   *
+   * An **unmodelled operation** whose receiver **carries an element** is a
+   * holder the analyser cannot place — for **every** receiver kind, the element
+   * and the document included. The decision is made by the **carrier test** (does
+   * the receiver carry an element?), never by the name of the method: `closest`
+   * is closed because it is an unmodelled operation on an element that carries
+   * an element — the DOM returns the element itself when it matches — and the
+   * collections of a document are closed because the document carries the
+   * elements of the page.
+   *
+   * The kind is **unknown**, not **unreadable**: an unreadable receiver fails
+   * closed on every method, and the ordinary log through a holder the analyser
+   * cannot read must stay written.
+   *
+   * The benign twin uses the **named** other element — the second image of the
+   * document, the second form, the second link — and lands on **refused**, the
+   * same side as the direct form of the same write (the name-based rule).
+   */
+  const RECEIVER_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }[] = [
+    {
+      id: '23-H107',
+      shape: 'the element receiver, closest by tag',
+      harmful: "const x = document.querySelector('img').closest('img'); x.removeAttribute('alt')",
+      benign: "const x = document.getElementById('other').closest('img'); x.removeAttribute('alt')",
+    },
+    {
+      id: '23-H108',
+      shape: 'the element receiver, closest by class',
+      harmful: "const x = document.querySelector('img').closest('.card'); x.removeAttribute('alt')",
+      benign: "const x = document.getElementById('other').closest('.card'); x.removeAttribute('alt')",
+    },
+    {
+      id: '23-H109',
+      shape: 'the element receiver, closest in place',
+      harmful: "document.querySelector('img').closest('img').removeAttribute('alt')",
+      benign: "document.getElementById('other').closest('img').removeAttribute('alt')",
+    },
+    {
+      id: '23-H110',
+      shape: 'the images of the document, indexed',
+      harmful: "document.images[0].removeAttribute('alt')",
+      benign: "document.images[1].removeAttribute('alt')",
+    },
+    {
+      id: '23-H111',
+      shape: 'the images of the document, in a variable',
+      harmful: "const x = document.images[0]; x.removeAttribute('alt')",
+      benign: "const x = document.images[1]; x.removeAttribute('alt')",
+    },
+    {
+      id: '23-H112',
+      shape: 'the images of the document, iterated',
+      harmful: "document.images.forEach(function(i){ i.removeAttribute('alt') })",
+      benign:
+        "document.images.forEach(function(i){ if (i.id === 'second') i.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H113',
+      shape: 'the forms of the document, indexed',
+      harmful: "document.forms[0].removeAttribute('alt')",
+      benign: "document.forms[1].removeAttribute('alt')",
+    },
+    {
+      id: '23-H114',
+      shape: 'the links of the document, indexed',
+      harmful: "document.links[0].removeAttribute('alt')",
+      benign: "document.links[1].removeAttribute('alt')",
+    },
+  ];
+
+  for (const holder of RECEIVER_HOLDERS) {
+    it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+      receiverRepository(holder.harmful);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+
+    it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+      receiverRepository(holder.benign);
+
+      const plan = await planAltFix();
+      await expectRefused(plan);
+      await expectNoWrite(plan);
+    });
+  }
+
+  // --------------- the method family: a method is a function the analyser can read
+
+  /**
+   * The method family the twenty-third scope closes.
+   *
+   * A **method** — the shorthand of an object literal (`{ m(){ … } }`) and the
+   * method of a class (`class C{ m(){ … } }`) — is a function the analyser can
+   * read: the call of the method is the call of that function, so the value
+   * the call holds is the value the body returns. The **arrow** spelling of the
+   * same method is read already, and the two spellings must agree.
+   *
+   * The **benign twin** of every row is a **free name** (`other`), a name the
+   * script never binds: it is another value, so the write it carries leaves the
+   * patched element alone and the fix is written. The shipped twins use the
+   * **named** other element and stay refused.
+   *
+   * The rows do not all share one verdict. The ordinary log through the method
+   * is **written** on both halves (`23-H120`), because the ordinary surface
+   * stays open. The method that returns its **parameter** is refused on the
+   * harmful half (`23-H121`, `23-H122`), because the parameter is bound at the
+   * call site: the write reaches the element the call site passed.
+   */
+  const METHOD_HOLDERS: {
+    id: string;
+    shape: string;
+    benignShape: string;
+    harmful: string;
+    benign: string;
+    harmfulVerdict: 'refused' | 'written';
+    benignVerdict: 'refused' | 'written';
+  }[] = [
+    {
+      id: '23-H115',
+      shape: 'an object literal method that returns the holder',
+      benignShape: 'an object literal method that returns a name the script never binds',
+      harmful:
+        "const o = { m(){ return [document.querySelector('img')] } }; const a = o.m(); a[0].removeAttribute('alt')",
+      benign: "const o = { m(){ return [other] } }; const a = o.m(); a[0].removeAttribute('alt')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H116',
+      shape: 'an object literal method called in place',
+      benignShape: 'an object literal method called in place that returns a name the script never binds',
+      harmful:
+        "const o = { m(){ return [document.querySelector('img')] } }; o.m()[0].removeAttribute('alt')",
+      benign: "const o = { m(){ return [other] } }; o.m()[0].removeAttribute('alt')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H117',
+      shape: 'a class method that returns the holder',
+      benignShape: 'a class method that returns a name the script never binds',
+      harmful:
+        "class C{ m(){ return [document.querySelector('img')] } }; const a = new C().m(); a[0].removeAttribute('alt')",
+      benign: "class C{ m(){ return [other] } }; const a = new C().m(); a[0].removeAttribute('alt')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H118',
+      shape: 'a class method called in place',
+      benignShape: 'a class method called in place that returns a name the script never binds',
+      harmful: "class C{ m(){ return [document.querySelector('img')] } }; new C().m()[0].removeAttribute('alt')",
+      benign: "class C{ m(){ return [other] } }; new C().m()[0].removeAttribute('alt')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H119',
+      shape: 'an arrow method that returns the holder',
+      benignShape: 'an arrow method that returns a name the script never binds',
+      harmful:
+        "const o = { m: () => [document.querySelector('img')] }; const a = o.m(); a[0].removeAttribute('alt')",
+      benign: "const o = { m: () => [other] }; const a = o.m(); a[0].removeAttribute('alt')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H120',
+      shape: 'the ordinary log through an object literal method',
+      benignShape: 'the ordinary log through an object literal method that returns another value',
+      harmful: "const o = { m(){ return [document.querySelector('img')] } }; console.log(o.m())",
+      benign: "const o = { m(){ return [other] } }; console.log(o.m())",
+      harmfulVerdict: 'written',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H121',
+      shape: 'an object literal method that returns its parameter',
+      benignShape: 'an object literal method that returns the parameter the call site passes another value to',
+      harmful:
+        "const o = { m(x){ return [x] } }; const a = o.m(document.querySelector('img')); a[0].removeAttribute('alt')",
+      benign: "const o = { m(x){ return [x] } }; const a = o.m(other); a[0].removeAttribute('alt')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H122',
+      shape: 'a class method that returns its parameter',
+      benignShape: 'a class method that returns the parameter the call site passes another value to',
+      harmful:
+        "class C{ m(x){ return [x] } }; const a = new C().m(document.querySelector('img')); a[0].removeAttribute('alt')",
+      benign: "class C{ m(x){ return [x] } }; const a = new C().m(other); a[0].removeAttribute('alt')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+  ];
+
+  for (const holder of METHOD_HOLDERS) {
+    if (holder.harmfulVerdict === 'written') {
+      it(`${holder.id}a: writes a fix when ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+
+    if (holder.benignVerdict === 'written') {
+      it(`${holder.id}b: writes a fix when ${holder.shape} carries another value`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+  }
+
+  // --------------- the platform global must not shadow the script's own binding
+
+  /**
+   * The platform-global family the twenty-third scope closes.
+   *
+   * A binding in the script **shadows** the platform global, in every scope,
+   * for the whole script — the language has no other rule. The platform-global
+   * table is the **fallback** of a name: it answers only for a name the script
+   * never binds, so a script that binds `Array`, `Object`, `Reflect`,
+   * `Promise`, `document`, `window` or `globalThis` is read through its own
+   * binding, and the write that empties the alternative text of the patched
+   * element is refused. The rule is name-independent: the table may not grow,
+   * and it holds for a global the table does not know too.
+   *
+   * The global scope **qualifies the constructor it names without changing
+   * it**: `new window.Set(...)` constructs the same Set as `new Set(...)`, so
+   * the construction is the construction of the constructor the expression
+   * NAMES. The qualifier must be the global scope — a member of a user object
+   * (`new foo.Set(...)`) is not read as the platform constructor — and the
+   * rule adds no global name: it is the constructor logic the analyser
+   * already has, applied to the name the expression names.
+   *
+   * The second half of the family is the risk the fix creates: a name inside
+   * a **string**, a **comment** or a **template literal** is not a binding,
+   * so it must not shadow the platform global and cost an ordinary repository
+   * its fix. A **real assignment** is a binding, and the two rows pin it.
+   *
+   * The benign twin of every pair uses the **named** other element and lands
+   * on **refused** — the write of the attribute the fix adds is judged by
+   * name, so the named twin lands on the same side as the harmful twin. The
+   * free name the script never binds is a different case and stays **written**
+   * (row 99): the write through it reaches no element, and the route oracle
+   * pins that twin.
+   */
+  const SHADOWED_GLOBALS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+  }[] = [
+    {
+      id: '23-H48',
+      shape: 'the script binds Array',
+      harmful:
+        "const Array = [document.querySelector('img')]; Array[0].removeAttribute('alt')",
+      benign:
+        "const Array = [document.getElementById('other')]; Array[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H49',
+      shape: 'the script binds Object',
+      harmful:
+        "const Object = [document.querySelector('img')]; Object[0].removeAttribute('alt')",
+      benign:
+        "const Object = [document.getElementById('other')]; Object[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H50',
+      shape: 'the script binds Reflect',
+      harmful:
+        "const Reflect = [document.querySelector('img')]; Reflect[0].removeAttribute('alt')",
+      benign:
+        "const Reflect = [document.getElementById('other')]; Reflect[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H51',
+      shape: 'the script binds Promise',
+      harmful:
+        "const Promise = [document.querySelector('img')]; Promise[0].removeAttribute('alt')",
+      benign:
+        "const Promise = [document.getElementById('other')]; Promise[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H52',
+      shape: 'the script binds document',
+      harmful:
+        "const document = [document.querySelector('img')]; document[0].removeAttribute('alt')",
+      benign:
+        "const document = [document.getElementById('other')]; document[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H53',
+      shape: 'the script binds a global with let',
+      harmful:
+        "let Array = [document.querySelector('img')]; Array[0].removeAttribute('alt')",
+      benign: "let Array = [document.getElementById('other')]; Array[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H54',
+      shape: 'the script binds a global in a function scope',
+      harmful:
+        "function f(){ const Array = [document.querySelector('img')]; Array[0].removeAttribute('alt') } f()",
+      benign:
+        "function f(){ const Array = [document.getElementById('other')]; Array[0].removeAttribute('alt') } f()",
+    },
+    {
+      id: '23-H55',
+      shape: 'the script binds a global as a parameter',
+      harmful:
+        "function f(Array){ Array[0].removeAttribute('alt') } f([document.querySelector('img')])",
+      benign:
+        "function f(Array){ Array[0].removeAttribute('alt') } f([document.getElementById('other')])",
+    },
+    {
+      id: '23-H56',
+      shape: 'the script binds a global and calls a method of it',
+      harmful:
+        "const Array = [document.querySelector('img')]; Array.from(Array).forEach(function(el){el.removeAttribute('alt')})",
+      benign:
+        "const Array = [document.getElementById('other')]; Array.from(Array).forEach(function(el){el.removeAttribute('alt')})",
+    },
+    {
+      id: '23-H57',
+      shape: 'the script binds the window scope',
+      harmful:
+        "const window = { Object: [document.querySelector('img')] }; window.Object[0].removeAttribute('alt')",
+      benign:
+        "const window = { Object: [document.getElementById('other')] }; window.Object[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H58',
+      shape: 'the script binds the global scope',
+      harmful:
+        "const globalThis = { Array: [document.querySelector('img')] }; globalThis.Array[0].removeAttribute('alt')",
+      benign:
+        "const globalThis = { Array: [document.getElementById('other')] }; globalThis.Array[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H59',
+      shape: 'the shadowed global, iterated',
+      harmful:
+        "const Object = [document.querySelector('img')]; Object.forEach(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "const Object = [document.getElementById('other')]; Object.forEach(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H60',
+      shape: 'the shadowed global holds an object literal',
+      harmful:
+        "const Object = { a: [document.querySelector('img')] }; Object.a[0].removeAttribute('alt')",
+      benign:
+        "const Object = { a: [document.getElementById('other')] }; Object.a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H61',
+      shape: 'the shadowed global, destructured',
+      harmful:
+        "const { Object } = { Object: [document.querySelector('img')] }; Object[0].removeAttribute('alt')",
+      benign:
+        "const { Object } = { Object: [document.getElementById('other')] }; Object[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H62',
+      shape: 'the shadowed global, in a block',
+      harmful:
+        "{ const Object = [document.querySelector('img')]; Object[0].removeAttribute('alt') }",
+      benign:
+        "{ const Object = [document.getElementById('other')]; Object[0].removeAttribute('alt') }",
+    },
+    {
+      id: '23-H63',
+      shape: 'the shadowed global, assigned later',
+      harmful:
+        "let Object; Object = [document.querySelector('img')]; Object[0].removeAttribute('alt')",
+      benign:
+        "let Object; Object = [document.getElementById('other')]; Object[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H64',
+      shape: 'the shadowed global, with var',
+      harmful: "var Object = [document.querySelector('img')]; Object[0].removeAttribute('alt')",
+      benign: "var Object = [document.getElementById('other')]; Object[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H65',
+      shape: 'a string that names the document global',
+      harmful:
+        "const s = \"document = 1\"; document.querySelector('img').removeAttribute('alt')",
+      benign:
+        "const s = \"document = 1\"; document.getElementById('other').removeAttribute('alt')",
+    },
+    {
+      id: '23-H66',
+      shape: 'a string that names the object global',
+      harmful:
+        "const s = 'Object = 1'; Object.assign(document.querySelector('img'),{alt:''})",
+      benign:
+        "const s = 'Object = 1'; Object.assign(document.getElementById('other'),{alt:''})",
+    },
+    {
+      id: '23-H67',
+      shape: 'a comment that names the document global',
+      harmful:
+        "// document = 1\ndocument.querySelector('img').removeAttribute('alt')",
+      benign:
+        "// document = 1\ndocument.getElementById('other').removeAttribute('alt')",
+    },
+    {
+      id: '23-H68',
+      shape: 'a string that names the array global',
+      harmful:
+        "const s = \"Array = 1\"; Array.from([document.querySelector('img')])[0].removeAttribute('alt')",
+      benign:
+        "const s = \"Array = 1\"; Array.from([document.getElementById('other')])[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H69',
+      shape: 'a template literal that names the document global',
+      harmful:
+        "const s = `document = 1`; document.querySelector('img').removeAttribute('alt')",
+      benign:
+        "const s = `document = 1`; document.getElementById('other').removeAttribute('alt')",
+    },
+    {
+      id: '23-H70',
+      shape: 'a real assignment to the document global',
+      harmful:
+        "document = { querySelector(){ return document.querySelector('img') } }; document.querySelector().removeAttribute('alt')",
+      benign:
+        "document = { querySelector(){ return document.getElementById('other') } }; document.querySelector().removeAttribute('alt')",
+    },
+    {
+      id: '23-H71',
+      shape: 'a real assignment to the object global',
+      harmful: "Object = [document.querySelector('img')]; Object[0].removeAttribute('alt')",
+      benign: "Object = [document.getElementById('other')]; Object[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H72',
+      shape: 'a string that names the promise global',
+      harmful:
+        "const s = \"Promise = 1\"; Promise.resolve(document.querySelector('img')).then(function(el){ el.removeAttribute('alt') })",
+      benign:
+        "const s = \"Promise = 1\"; Promise.resolve(document.getElementById('other')).then(function(el){ el.removeAttribute('alt') })",
+    },
+    {
+      id: '23-H73',
+      shape: 'the array constructed through the window scope',
+      harmful:
+        "const a = new window.Array(document.querySelector('img')); a[0].removeAttribute('alt')",
+      benign:
+        "const a = new window.Array(document.getElementById('other')); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H74',
+      shape: 'the array constructed through the global scope',
+      harmful:
+        "const a = new globalThis.Array(document.querySelector('img')); a[0].removeAttribute('alt')",
+      benign:
+        "const a = new globalThis.Array(document.getElementById('other')); a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H75',
+      shape: 'the set constructed through the window scope',
+      harmful:
+        "const s = new window.Set([document.querySelector('img')]); const a = [...s.values()]; a[0].removeAttribute('alt')",
+      benign:
+        "const s = new window.Set([document.getElementById('other')]); const a = [...s.values()]; a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H76',
+      shape: 'the set constructed through the global scope',
+      harmful:
+        "const s = new globalThis.Set([document.querySelector('img')]); const a = [...s.values()]; a[0].removeAttribute('alt')",
+      benign:
+        "const s = new globalThis.Set([document.getElementById('other')]); const a = [...s.values()]; a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H77',
+      shape: 'the map constructed through the window scope',
+      harmful:
+        "const m = new window.Map([['k',document.querySelector('img')]]); const a = [...m.values()]; a[0].removeAttribute('alt')",
+      benign:
+        "const m = new window.Map([['k',document.getElementById('other')]]); const a = [...m.values()]; a[0].removeAttribute('alt')",
+    },
+    {
+      id: '23-H78',
+      shape: 'the map constructed through the global scope',
+      harmful:
+        "const m = new globalThis.Map([['k',document.querySelector('img')]]); const a = [...m.values()]; a[0].removeAttribute('alt')",
+      benign:
+        "const m = new globalThis.Map([['k',document.getElementById('other')]]); const a = [...m.values()]; a[0].removeAttribute('alt')",
+    },
+  ];
+
+  for (const holder of SHADOWED_GLOBALS) {
     it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
       holderRepository(holder.harmful);
 
