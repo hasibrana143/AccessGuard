@@ -4054,7 +4054,7 @@ const FUNCTION_DECLARATION_PATTERN =
  * the body from the brace that follows it.
  */
 const FUNCTION_ASSIGNMENT_PATTERN =
-  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?=function\s*\*?\s*\(|\(|[A-Za-z_$][\w$]*\s*=>)/g;
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async(?=\s|\())?\s*(?=function\s*\*?\s*\(|\(|[A-Za-z_$][\w$]*\s*=>)/g;
 
 /**
  * A parameter list, with the range it covers.
@@ -4380,8 +4380,17 @@ class ScriptFunctions {
   /** The object literal every name holds. */
   private readonly literals = new Map<string, string>();
 
+  /** The array literal every name holds. */
+  private readonly arrays = new Map<string, string>();
+
   /** The methods every class holds. */
   private readonly classes = new Map<string, Map<string, ScriptFunction>>();
+
+  /** The instances every name holds, by the class they are made of. */
+  private readonly instances = new Map<string, string>();
+
+  /** The members assigned after a literal, by the path they are assigned at. */
+  private readonly memberAssignments = new Map<string, string>();
 
   /** The expression every name is given. */
   private readonly given = new Map<string, string>();
@@ -4416,6 +4425,13 @@ class ScriptFunctions {
       this.literals.set(name, expression);
     }
 
+    for (const match of content.matchAll(VARIABLE_ASSIGNMENT_PATTERN)) {
+      const name = match[1] ?? '';
+      const expression = (match[2] ?? '').trim();
+      if (!name || !expression.startsWith('[')) continue;
+      this.arrays.set(name, expression);
+    }
+
     for (const match of content.matchAll(CLASS_PATTERN)) {
       const name = match[1] ?? '';
       if (!name) continue;
@@ -4423,6 +4439,31 @@ class ScriptFunctions {
       const end = matchingBracket(content.slice(open));
       if (end === -1) continue;
       this.classes.set(name, classMethods(content.slice(open + 1, open + end)));
+    }
+
+    // The instances a name holds: `const c = new C()` makes the name an
+    // instance of the class, so the methods of the class are the methods the
+    // instance holds.
+    for (const match of content.matchAll(VARIABLE_ASSIGNMENT_PATTERN)) {
+      const name = match[1] ?? '';
+      const expression = (match[2] ?? '').trim();
+      const instance = /^(?:new\s+)?([A-Za-z_$][\w$]*)\s*\(\s*\)$/.exec(expression);
+      if (!name || !instance) continue;
+      this.instances.set(name, instance[1] as string);
+    }
+
+    // The members assigned after a literal: `const o = {}; o.m = (e) => …`
+    // gives the member the function it is assigned.
+    for (const match of content.matchAll(MEMBER_PATH_ASSIGNMENT_PATTERN)) {
+      const root = match[1] ?? '';
+      const path = (match[2] ?? '')
+        .split('.')
+        .map(part => part.trim())
+        .filter(part => part !== '')
+        .join('.');
+      const expression = (match[3] ?? '').trim();
+      if (!root || !path || !expression) continue;
+      this.memberAssignments.set(`${root}.${path}`, expression);
     }
 
     // The expression every name is given. A name that holds a member of an
@@ -4440,9 +4481,33 @@ class ScriptFunctions {
       const source = (match[2] ?? '').trim();
       if (!source) continue;
       for (const raw of (match[1] ?? '').split(',')) {
-        const name = (raw.split(':')[0] ?? '').split('=')[0]?.trim() ?? '';
+        // `const {m} = o` and `const {m: f} = o` bind the member the script
+        // reads: the renamed form binds the local name, not the property.
+        const parts = raw.split(':');
+        const property = (parts[0] ?? '').split('=')[0]?.trim() ?? '';
+        const name = (parts[1] ?? parts[0] ?? '').split('=')[0]?.trim() ?? '';
+        if (!/^[A-Za-z_$][\w$]*$/.test(property)) continue;
         if (!/^[A-Za-z_$][\w$]*$/.test(name) || this.given.has(name)) continue;
-        this.given.set(name, `${source}.${name}`);
+        this.given.set(name, `${source}.${property}`);
+      }
+    }
+    // A name destructured from an array holds the item the array gives it:
+    // `const [f] = a` binds the first item, and the first item of an array
+    // literal is the function the name holds.
+    for (const match of statements.matchAll(ARRAY_DESTRUCTURING_PATTERN)) {
+      const source = (match[2] ?? '').trim();
+      if (!source) continue;
+      const literal = source.startsWith('[') ? source : (this.arrays.get(source) ?? '');
+      if (!literal.startsWith('[')) continue;
+      const items = splitTopLevel(literal.slice(1, literal.lastIndexOf(']')));
+      let index = 0;
+      for (const raw of (match[1] ?? '').split(',')) {
+        const name = raw.split('=')[0]?.trim() ?? '';
+        const item = (items[index] ?? '').trim();
+        index++;
+        if (!/^[A-Za-z_$][\w$]*$/.test(name) || this.functions.has(name)) continue;
+        const fn = item ? functionExpression(item) : null;
+        if (fn) this.functions.set(name, fn);
       }
     }
   }
@@ -4496,19 +4561,43 @@ class ScriptFunctions {
 
       // The method of an instance of a class: `new C().rm`. The call scanner
       // spells the callee without the keyword it carries (`C().rm`), so both
-      // spellings name the class the method belongs to.
+      // spellings name the class the method belongs to. A held instance
+      // (`const c = new C()`, then `c.rm`) is an instance of the class too.
       const instance = /^(?:new\s+)?([A-Za-z_$][\w$]*)\s*\(\s*\)$/.exec(receiver);
       if (instance) {
         return this.classes.get(instance[1] as string)?.get(method) ?? null;
       }
+      const held = this.instances.get(receiver);
+      if (held) {
+        const heldMethod = this.classes.get(held)?.get(method);
+        if (heldMethod) return heldMethod;
+      }
 
-      // The method of a class: `C.rm`.
+      // The method of a class: `C.rm`. The method of the prototype of a class
+      // is the method of the class: `const {m} = C.prototype`.
       const declared = this.classes.get(receiver);
       if (declared) return declared.get(method) ?? null;
+      if (receiver.endsWith('.prototype')) {
+        const base = receiver.slice(0, -'.prototype'.length).trim();
+        const protoMethod = this.classes.get(base)?.get(method);
+        if (protoMethod) return protoMethod;
+      }
 
       // The method of an object literal: `o.rm`, `o.n.m` and `({m:…}).m`.
       const holder = this.literalHolder(receiver);
-      if (holder !== null) return literalMethods(holder).get(method) ?? null;
+      if (holder !== null) {
+        const literalMethod = literalMethods(holder).get(method);
+        if (literalMethod) return literalMethod;
+      }
+
+      // The member assigned after the literal: `const o = {}; o.rm = (e) => …`
+      // gives the member the function it is assigned.
+      const assigned = this.memberAssignments.get(`${receiver}.${split.member}`);
+      if (assigned) {
+        const fn = functionExpression(assigned);
+        if (fn) return fn;
+        return this.resolve(assigned, depth + 1);
+      }
 
       return null;
     }
@@ -4520,6 +4609,13 @@ class ScriptFunctions {
       const inner = trimmed.slice(1, end);
       const expression = functionExpression(inner);
       if (expression) return expression;
+      // A comma expression holds its last element: `(0, o.m)` reads `o.m` —
+      // the `0,` prefix is how the script unbinds a method from its object.
+      const parts = splitTopLevel(inner);
+      if (parts.length > 1) {
+        const last = (parts[parts.length - 1] ?? '').trim();
+        if (last) return this.resolve(last, depth + 1);
+      }
       return this.resolve(inner, depth + 1);
     }
 
@@ -4531,7 +4627,16 @@ class ScriptFunctions {
       const held = this.functions.get(trimmed);
       if (held) return held;
       const expression = this.given.get(trimmed);
-      if (expression !== undefined) return this.resolve(expression, depth + 1);
+      if (expression !== undefined) {
+        // A name given a function expression holds that function, so the
+        // expression is run through the function reader before it is resolved
+        // as a name: an async arrow with no space after the keyword
+        // (`const f=async(e)=>…`, the minified form) is a function the house
+        // reads, and its parameters bind at the call site like any other.
+        const fn = functionExpression(expression);
+        if (fn) return fn;
+        return this.resolve(expression, depth + 1);
+      }
     }
 
     return null;
@@ -4800,6 +4905,19 @@ function elementBindings(content: string): ElementBindings {
       [...text.matchAll(THROW_EXPRESSION_PATTERN)]
         .map(thrown => (thrown[1] ?? '').trim())
         .filter(expression => expression !== '');
+    // A throw can sit in a callee's callee: the walk collects the throws of
+    // the functions the function calls, bounded so a call cycle cannot loop.
+    const throwsOfCallees = (fn: ScriptFunction, budget: number): string[] => {
+      if (budget <= 0) return [];
+      const throws: string[] = [];
+      for (const call of scriptCalls(fn.body)) {
+        const callee = scriptFunctions.resolve(call.callee);
+        if (!callee) continue;
+        throws.push(...throwsOf(callee.body));
+        throws.push(...throwsOfCallees(callee, budget - 1));
+      }
+      return throws;
+    };
     for (const match of content.matchAll(TRY_BLOCK_PATTERN)) {
       const open = match.index + match[0].length - 1;
       const end = matchingBracket(content.slice(open));
@@ -4811,9 +4929,20 @@ function elementBindings(content: string): ElementBindings {
       const thrownExpressions = throwsOf(content.slice(open + 1, open + end));
       for (const call of scriptCalls(content)) {
         if (call.index <= open || call.index >= open + end) continue;
-        const fn = scriptFunctions.resolve(call.callee);
+        let fn = scriptFunctions.resolve(call.callee);
+        if (!fn) {
+          // A reflective invocation calls the function the receiver holds:
+          // `g.call(null)` and `g.apply(null,[…])` call `g`.
+          const split = splitMember(call.callee.trim());
+          const method = split.member?.toLowerCase() ?? null;
+          if ((method === 'call' || method === 'apply') && split.receiver !== null) {
+            fn = scriptFunctions.resolve(split.receiver);
+          }
+        }
         if (!fn) continue;
         thrownExpressions.push(...throwsOf(fn.body));
+        // The throw can sit in a callee's callee: walk the call graph.
+        thrownExpressions.push(...throwsOfCallees(fn, 2));
         const args = call.args ?? [];
         for (let index = 0; index < fn.parameters.length; index++) {
           const argument = args[index];
@@ -4870,10 +4999,27 @@ function elementBindings(content: string): ElementBindings {
       const name = match[1] ?? '';
       const expression = match[2] ?? '';
       if (!name || bindings.elements.has(name)) continue;
+      const bind = /\.\s*bind\s*\(/.exec(expression);
+      // A name given a bound name holds the bound method it is given:
+      // `const g = f` where `f` is bound — the alias reaches the same write.
+      // A member assignment (`o.m = f`) is not a name the script binds, so it
+      // is not an alias either.
+      const aliasName =
+        bind || content[match.index - 1] === '.' ? '' : expression.trim();
+      const alias =
+        /^[A-Za-z_$][\w$]*$/.test(aliasName) && !bindings.bound.has(name)
+          ? bindings.bound.get(aliasName)
+          : undefined;
+      if (alias) {
+        bindings.bound.set(name, alias);
+        const aliasReach = bindings.elements.get(aliasName);
+        if (aliasReach) bindings.elements.set(name, aliasReach);
+        changed = true;
+        continue;
+      }
       const reach = expressionReach(expression, bindings);
       if (!reach) continue;
       bindings.elements.set(name, reach);
-      const bind = /\.\s*bind\s*\(/.exec(expression);
       if (bind) {
         const bound = parseChain(expression.slice(0, bind.index));
         bindings.bound.set(name, {
@@ -5783,6 +5929,37 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
         const invoked = segments.length >= 2 ? atOnceInvocation(content, call) : null;
         if (invoked !== null) {
           const bound = segments[segments.length - 2] ?? null;
+          // A re-binding of a bound name: `f.bind(x)('alt')` where `f` holds a
+          // bound method. The re-binding ignores the `this` argument it is
+          // given — the method is already bound — so the at-once invocation
+          // calls the method the stored binding holds.
+          const holderName = segments.length === 2 ? (bound?.name ?? null) : null;
+          const stored =
+            holderName !== null && /^[A-Za-z_$][\w$]*$/.test(holderName)
+              ? bindings.bound.get(holderName)
+              : undefined;
+          if (stored) {
+            if (!stored.method) {
+              // The bound method cannot be read: it is a write the analyser
+              // cannot follow, so it fails closed.
+              writes.push(
+                unresolvedAttributeWrite(
+                  (holderName ? bindings.elements.get(holderName) : null) ?? unknownReach()
+                )
+              );
+              continue;
+            }
+            if (isPureReadMethod(stored.method)) continue;
+            writes.push(
+              methodWrite(
+                stored.method,
+                stored.receiver,
+                (holderName ? bindings.elements.get(holderName) : null) ?? unknownReach(),
+                invoked
+              )
+            );
+            continue;
+          }
           const boundTo = call.args?.[0] ?? null;
           const object =
             boundTo === null
@@ -5806,6 +5983,40 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
         continue;
       }
       const bound = segments[segments.length - 2] ?? null;
+      // A re-binding of a bound name: `f.bind(x)('alt')` where `f` holds a
+      // bound method. The re-binding ignores the `this` argument it is given
+      // — the method is already bound — so the at-once invocation calls the
+      // method the stored binding holds, with the arguments of the invocation.
+      const holderName = segments.length === 2 ? (bound?.name ?? null) : null;
+      const stored =
+        holderName !== null && /^[A-Za-z_$][\w$]*$/.test(holderName)
+          ? bindings.bound.get(holderName)
+          : undefined;
+      if (stored && holderName !== null) {
+        // The callee carries the binding call, so the call the scanner reads
+        // is the invocation of the bound function: its arguments are the
+        // arguments of the invocation.
+        if (!stored.method) {
+          // The bound method cannot be read: it is a write the analyser
+          // cannot follow, so it fails closed.
+          writes.push(
+            unresolvedAttributeWrite(
+              bindings.elements.get(holderName) ?? unknownReach()
+            )
+          );
+          continue;
+        }
+        if (isPureReadMethod(stored.method)) continue;
+        writes.push(
+          methodWrite(
+            stored.method,
+            stored.receiver,
+            bindings.elements.get(holderName) ?? unknownReach(),
+            args
+          )
+        );
+        continue;
+      }
       const receiverText = stripMembers(callee, 2);
       const object =
         receiverText === null
@@ -5834,22 +6045,46 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
     if (receiver.length === 1 && receiver[0]?.name?.toLowerCase() === 'reflect') {
       if (methodName !== 'set' && methodName !== 'apply') continue;
 
+      // The applied function of `Reflect.apply` is read first: a function the
+      // script obtains from `.bind(` is a bound method, not an object utility
+      // — a bound method ignores the target `Reflect.apply` is given, so the
+      // element it is bound to is the one it writes, whatever the target is.
+      const applied = methodName === 'apply' && args[0] ? parseChain(args[0].trim()) : [];
+      const isBoundApply =
+        methodName === 'apply' &&
+        (applied[applied.length - 1]?.name ?? '').toLowerCase() === 'bind';
+
       if (methodName === 'apply') {
         // The applied function may be an object utility: the utility's own
         // argument list decides the target, not the receiver `Reflect.apply`
-        // is given.
+        // is given. A bound DOM method is not a utility: an unreadable
+        // resolve of a bind chain is the bound-method case below, not the
+        // utility case, so a bind chain is consumed by the utility path only
+        // when the applied function resolves to a real utility.
         const utility = objectUtilityCall(
           args[0]?.trim() ?? '',
           args[2] ? literalArguments(args[2]) : null,
           bindings
         );
-        if (utility) {
+        if (utility && (!isBoundApply || utility.method !== null)) {
           writes.push(...utilityWrites(utility, bindings));
           continue;
         }
       }
 
-      const target = methodName === 'set' ? args[0] ?? '' : args[1] ?? '';
+      let appliedMethod = applied[applied.length - 1]?.name ?? null;
+      let appliedReceiver = applied.slice(0, -1);
+      let boundTarget: string | null = null;
+      if (isBoundApply) {
+        // The element the method is bound to is the argument of the `bind`
+        // segment itself; the method it writes is the member before it.
+        boundTarget = applied[applied.length - 1]?.args?.[0] ?? null;
+        const methodSegment = appliedReceiver[appliedReceiver.length - 1];
+        appliedMethod = methodSegment?.name ?? null;
+        appliedReceiver = appliedReceiver.slice(0, -1);
+      }
+      const target =
+        boundTarget ?? (methodName === 'set' ? args[0] ?? '' : args[1] ?? '');
       const object = chainObject(target, bindings);
       if (object.kind === 'unreadable') {
         writes.push(unresolvedAttributeWrite(object.reach));
@@ -5875,17 +6110,7 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
 
       // `Reflect.apply(fn, target, args)` calls `fn` with the target as its
       // receiver: the method decides what the write touches.
-      const applied = args[0] ? parseChain(args[0].trim()) : [];
       const appliedArguments = args[2] ? literalArguments(args[2]) : [];
-      let appliedMethod = applied[applied.length - 1]?.name ?? null;
-      let appliedReceiver = applied.slice(0, -1);
-
-      // `fn.bind(element)` is a bound function: the method it binds decides
-      // what the write touches.
-      if (appliedMethod?.toLowerCase() === 'bind') {
-        appliedMethod = appliedReceiver[appliedReceiver.length - 1]?.name ?? null;
-        appliedReceiver = appliedReceiver.slice(0, -1);
-      }
 
       if (applied.length < 2 || appliedMethod === null) {
         // The applied method cannot be read: the write may be the attribute the
