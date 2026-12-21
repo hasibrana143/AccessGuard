@@ -23,7 +23,46 @@ Last verification: 2026-11-29
 | Twentieth independent review | **NOT READY — Critical 0, High 6, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-20.md`); **all eight findings are closed at their root cause** in the shipped source (`e11832f`, `2a3249e`), together with the two residuals the closure exposed |
 | Twenty-first independent review | **NO VERDICT** — the reviewer died on a provider network error (`getaddrinfo ENOTFOUND integrate.api.nvidia.com`) mid-run and returned no verdict, so the cycle could not close on it. Its hunt matrices survived; the CTO preserved them outside the repository (`sr21-harness`), proved them with a local Chromium probe and used them as the hunt list. They reduced to **8 root-cause families**, not 20 findings, and the CTO's own probes added **three** more — the **element-holder family** (an under-refusal), the **dataset-receiver family** (a fail-closed false positive) and the **template-marker family** (a destination rule that hid the writer's verdict) — none of which is in the twentieth review's non-findings. **All eleven families are closed at their root cause** in the shipped source, with **115 permanent regressions** |
 | Twenty-second independent review | **NOT READY — Critical 0, High 4, Medium 0, Low 2** (`.ai/SECURITY-REVIEW-22.md`, the tree `871d1cc`): 22-H1 (a markup read of a container is not a generic state read -> the fix causes a takeover), 22-H2 (an attribute read through a holder of the method -> the same takeover), 22-H3 (the object utility behind an unreadable holder -> the fix is emptied), 22-H4 (the element behind an unreadable holder -> the fix is removed), 22-L1 (the attributes observer refuses every fix although the browser delivers no mutation record for a parser-set attribute), 22-L2 (one benign twin is refused). The cycle is closed by `.ai/CLOSURE-23.md` — **Scope 1 shipped** (`b1a6546`: 22-H1, 22-H2, 22-L1 with 19 permanent regressions) and **Scope 2 closed** (22-H3, 22-H4, 22-L2 with 34 permanent regressions). **All six findings are closed at their root cause; the release gate is opened only by the twenty-third independent review returning READY** |
-| Twenty-third independent review | **PENDING** — the cycle is closed at the root cause in Scopes 1, 2, 3, 3b and 3c; the gate opens only when this review returns **READY** (Critical 0, High 0). The CTO measured four under-refusals of the holder family while preparing it (Scopes 3, 3b and 3c); the measurement and the specs are in `.ai/CLOSURE-23.md` |
+| Twenty-third independent review | **NOT READY — Critical 0, High 3** (`.ai/SECURITY-REVIEW-23.md`, the tree `55079ae`): the three Highs are closed at their root cause in **Scope 3i** (`70874a1`) |
+| Twenty-fourth independent review | **NOT READY — Critical 0, High 4, Medium 0, Low 3** (`.ai/SECURITY-REVIEW-24.md`): SR24-H1 … SR24-H4, fifteen neighbouring spellings in the same families the twenty-third closure had measured, every one pre-existing. **All four Highs are closed at their root cause** in **Scope 3j** (`dae9939`, 28 permanent regressions in `github-sr24.test.ts`); the reviewer judged the Scope 3i named-other deviation correct and did not re-report it |
+| Twenty-fifth independent review | **NOT READY — Critical 0, High 4, Medium 0, Low 3** (`.ai/SECURITY-REVIEW-25.md`, the tree `dae9939`): SR25-H1 … SR25-H4, **fourteen neighbouring spellings** in the same four families the twenty-fourth closure had measured, every one pre-existing (all fourteen measure `written` on the pre-3j writer). **All four Highs are closed at their root cause** in **Scope 3k** (`f80752c`, 26 permanent regressions in `github-sr25.test.ts`). The reviewer notes this is the **third consecutive cycle** where a closure stopped at the measured spelling. The three Lows are over-refusals (the safe direction) and are recorded, not closed |
+| Twenty-sixth independent review | **PENDING** — the gate opens only when this review returns **READY** (Critical 0, High 0). It must be a fresh security-engineer subagent, report only, writing only `.ai/SECURITY-REVIEW-26.md`, and must not modify any shipped file |
+
+
+## Twenty-fifth-review closure — Scope 3k (2026-12-22)
+
+The twenty-fifth reviewer returned **NOT READY** (Critical 0, High 4). The four Highs of the
+twenty-fourth review are closed at their measured spellings, but the reviewer found **fourteen
+neighbouring spellings** in the same four families that still end at `written` and lose the fix.
+Every one is **pre-existing** (the reviewer measured all fourteen `written` on the pre-3j writer
+`4ce5729` as well). This is the third consecutive cycle where a closure stopped at the measured
+spelling; the cycle closes the neighbours at the **root cause**, never by spelling list.
+
+| Finding | Root cause closed | Permanent regressions |
+|---|---|---|
+| **SR25-H1** — an async arrow held by a name with no space after the keyword (the minified `async(e)=>`) | `FUNCTION_ASSIGNMENT_PATTERN` reads `async(` with no space, and a name given an async arrow runs the given expression through `functionExpression`, so the parameter binds at the call site and the write is read. The spaced and single-param forms were already read | `H1-async-no-space-const`, `H1-async-no-space-let` (+ free-name and class-write twins) |
+| **SR25-H2** — a catch parameter when the throwing callee is called reflectively (`g.call(null)`) or sits two calls deep | the catch rule unwraps a reflective `.call`/`.apply` on the callee and walks the call graph (bounded, so a cycle cannot loop) for the throws of the callees' callees. An ordinary catch over an error object stays writable | `H2-callee-reflect`, `H2-deep-callee` (+ class-write twins) |
+| **SR25-H3** — a bound method applied through `Reflect.apply`, reached through a second alias, or re-bound after being stored | the `Reflect.apply` branch reads the applied function **first**: a bind chain is a bound method, not an object utility — the element it is bound to is the one it writes, whatever the target is given. A bind chain is consumed by the utility path only when it resolves to a **real** utility (a bound `Object.assign` stays fail-closed). A bound name propagates to a bare-name alias (`const g = f`; a member assignment is not an alias). A re-binding of a bound name (`f.bind(x)('alt')`) calls the method the stored binding holds — both scanner readings (the at-once form and the callee-carries-the-binding form) | `H3-reflect-apply-bound`, `H3-second-alias`, `H3-stored-rebind`, `H3-stored-rebind-simple-holder` (+ set-attribute / other-attribute benign twins) |
+| **SR25-H4** — a function reached through renamed or array destructuring, a held class instance, the prototype, a member assigned after the literal, or a comma alias | the resolver follows the seven reaches: the `given` map keys the **local** name (`{m: f}` binds `f`), the array literal's item is the function the name holds, an instance registry maps a held name to its class, the prototype member is the class method, the member-assignment registry reads a member assigned after the literal, and a comma expression holds its **last** element (`(0, o.m)` reads `o.m`). The direct member call and the seven reaches now agree (the parity invariant) | `H4-rename-destructure`, `H4-array-destructure`, `H4-instance-alias`, `H4-instance-direct`, `H4-prototype-destructure`, `H4-member-assign`, `H4-comma-alias` (+ free-name and class-write twins) |
+
+### The CTO's own evidence on the Scope 3k tree (`f80752c`)
+
+| Proof | Result |
+|---|---|
+| the fails-before proof (only `src/lib/github.ts` reverted to `a01ae0a`) | **15 failures** — exactly the harmful halves; the anchor and every benign twin pass before and after |
+| the writer suite | **667 / 667** — no regression |
+| the full unit suite | **56 files, 1600 / 1600** |
+| coverage | **74.05 / 66.14 / 77.12 / 77.18** against 55 / 50 / 58 / 57 |
+| the probe battery | **row-identical to the pre-3k baseline** — 21 probes, 28 written rows on both trees, **0 regressions, 0 closures** |
+| the real-route oracle | **45 / 45** (re-run on the final tree after the `Reflect.apply` utility-guard fix) — every harmful case **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin **HTTP 200** with the write, the pull request and the audit trail |
+| the gate suite | lint **0** · typecheck **0** · vitest **1600/1600** · coverage **74.05/66.14/77.12/77.18** · build **0** · Playwright chromium **79/79** · `npm audit` **Critical 0 / High 0** |
+
+### The residuals the closure records, not closes
+
+The twenty-fifth review's three **Lows** are over-refusals — the safe direction — and are recorded:
+SR25-L1/L2 (a partial application `…bind(…,'x')('alt')` removes `x`, not `alt`, and is refused),
+SR25-L3 (a `then` callback's throw does not reach the `catch` synchronously; the over-refusal is
+benign). The review's own measurement is the record.
 
 
 ## Twenty-third-cycle holder closure — Scopes 3, 3b and 3c (2026-11-29)

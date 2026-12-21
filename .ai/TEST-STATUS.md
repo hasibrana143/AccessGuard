@@ -1,6 +1,44 @@
 # AccessGuard — Test Status
 
-Last run: 2026-11-29 (twenty-third-cycle holder closure — Scopes 3, 3b and 3c)
+Last run: 2026-12-22 (twenty-fifth-review closure — Scope 3k)
+
+## Twenty-fifth-review closure evidence — Scope 3k (2026-12-22)
+
+The twenty-fifth independent review returned **NOT READY** (Critical 0, High 4). Its fourteen
+neighbouring spellings (SR25-H1 … SR25-H4) are closed at their root cause in `f80752c` (security) +
+`b12abfc` (docs), with **26 permanent regressions** in `github-sr25.test.ts`. Every one of the
+fourteen is pre-existing — the reviewer measured all fourteen `written` on the pre-3j writer as well.
+
+### The gate suite on the Scope 3k tree (`f80752c`)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint | `npm run lint` | **PASS** — exit 0, 0 errors (38.3 s) |
+| Typecheck (source only) | `npx tsc -p tsconfig.check.json --noEmit` | **PASS** — exit 0 (14.1 s) |
+| Unit + integration | `npx vitest run --coverage` | **PASS** — 56 files, **1600 / 1600** tests (50.6 s) |
+| Coverage | (the same run) | **PASS** — 74.05 / 66.14 / 77.12 / 77.18 against 55 / 50 / 58 / 57 |
+| Build | `npm run build` | **PASS** — exit 0 (60.9 s) |
+| Browser E2E | `npx playwright test --project=chromium` | **PASS** — **79 passed**, 0 failed (276.0 s) |
+| Dependency audit | `npm audit --audit-level=high` | **PASS** — exit 0, **Critical 0 / High 0** (5.6 s) |
+
+### The CTO independent proofs on the same tree
+
+| Proof | Harness | Result |
+|---|---|---|
+| the **fails-before proof** | only `src/lib/github.ts` reverted to `a01ae0a` (the pre-3k writer), the regressions kept | **15 failures** — exactly the harmful halves (SR25-H1 ×2, H2 ×2, H3 ×4, H4 ×7); the parity anchor and every benign twin pass before and after |
+| the **permanent regressions** | `github-sr25.test.ts` — the fourteen neighbours in both directions + the parity anchor | **26 / 26** |
+| the **writer suite** | `github.test.ts` | **667 / 667** — no regression |
+| the **probe battery** | `run-battery-23.cjs`, the Scope 3k tree vs the pre-3k writer | **row-identical** — 21 probes, 28 written rows on both trees, **0 regressions, 0 closures** |
+| the **real-route oracle** | `run-route-23.cjs`, `POST /api/github/create-pr`, re-run on the final tree after the `Reflect.apply` utility-guard fix | **45 / 45** — every harmful case **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin **HTTP 200** with the write, the pull request and the audit trail |
+
+### The environment note (2026-12-21/22)
+
+The local dev database was wiped twice (`default-org` + all users deleted; `test-org` survived). The
+API route suites answered **401** until `npm run db:seed` restored the fixture — twice. The app code
+has no org-delete feature and the dev-server logs carry no such DELETE, so the source is not the
+running app; the deletion is external. A full vitest run leaves the seed data intact. Recorded as
+RISKS row 118; the production database is not affected (the repository has no production
+credentials).
 
 ## Twenty-third-cycle holder-closure evidence — Scopes 3, 3b and 3c (2026-11-29)
 
