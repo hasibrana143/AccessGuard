@@ -1410,5 +1410,88 @@ the destination file and in the remediation (`.ai/RISKS.md` row 95).
 | `npx playwright test --project=chromium` | PASS — 79 passed, 0 failed, 0 skipped |
 | `npm audit --audit-level=high` | PASS — exit 0, Critical 0 / High 0 (15 moderate advisories, all in the development tooling chain) |
 
+## 17. The twenty-fifth-review closure (V23, Scope 3k)
+
+The twenty-fifth independent review returned **NOT READY — Critical 0, High 4**. The four Highs of
+the twenty-fourth review are closed at their measured spellings, but the reviewer found **fourteen
+neighbouring spellings** in the same four families that still end at `written` and lose the fix.
+Every one is **pre-existing** (the reviewer measured all fourteen `written` on the pre-3j writer as
+well). This is the third consecutive cycle where a closure stopped at the measured spelling; the
+cycle closes the neighbours at the root cause, never by spelling list.
+
+### 17.1 SR25-H1 — the async arrow the name holds with no space (2 spellings)
+
+`const f=async(e)=>{…}; f(img)` — the minified form. `FUNCTION_ASSIGNMENT_PATTERN` read `async` +
+whitespace, so `async(` with no space was not a function assignment; and a name given such an arrow
+was not run through the function reader. Both are read now: the pattern accepts `async(` with no
+space, and the given expression of a name runs through `functionExpression` before it is resolved as
+a name. The spaced form (`async (e)=>`) and the single-param form (`async e=>`) were already read —
+the free-name twin stays `written` (the free-name convention, row 99).
+
+### 17.2 SR25-H2 — the catch parameter the callee's callee throws (2 spellings)
+
+A `catch` parameter holds what the `try` throws — including a throw that sits in a **callee's
+callee**: `try { outer() } catch(e){…}` where `outer` calls `inner` and `inner` throws; and a callee
+called **reflectively**: `try { g.call(null) } catch(e){…}`. The catch rule now unwraps a reflective
+`.call`/`.apply` on the callee and walks the call graph (bounded, so a cycle cannot loop) for the
+throws of the callees' callees. An ordinary `catch` over an error object stays `written`.
+
+### 17.3 SR25-H3 — the bound method the three reaches hide (4 spellings)
+
+A bound method ignores the receiver the call gives it: the element it is bound to is the one it
+writes, whatever the target. Three reaches hid that:
+
+1. **`Reflect.apply` on a bound method.** The Reflect branch required the target `Reflect.apply` is
+   *given* to be an element before unwrapping a bind — a bound method ignores that target, so the
+   write was judged by a target it never sees. The branch reads the applied function **first**: a
+   function the script obtains from `.bind(` is a bound method, not an object utility. A bind chain
+   is consumed by the utility path only when the applied function resolves to a **real** utility (a
+   bound `Object.assign` stays fail-closed — the utility's own argument list decides its target).
+2. **A second alias of a bound name.** `const g = f` where `f` is bound registers nothing — the
+   bound registry keys only the name that received the `.bind(` expression. A bound name now
+   propagates to a bare-name alias (a member assignment `o.m = f` is not a name the script binds, so
+   it is not an alias).
+3. **A stored bound method re-bound and invoked at once.** `f.bind(x)('alt')` — the re-binding
+   ignores the `this` argument it is given (the method is already bound), so the at-once invocation
+   calls the method the stored binding holds. Both scanner readings are covered: the at-once form
+   (the binding argument carries brackets, so the scanner reads the binding call and the at-once call
+   is read from the source) and the callee-carries-the-binding form (a simple holder, so the call the
+   scanner reads **is** the invocation).
+
+### 17.4 SR25-H4 — the function the seven reaches hide (7 spellings)
+
+A function-valued member reached through a form the resolver did not follow left the parameter
+unbound, so the write through it was `written` although the direct member call is `refused` — a
+parity violation. The resolver follows the seven reaches now:
+
+| Reach | Root cause closed |
+|---|---|
+| renamed destructuring `const {m: f} = o` | the `given` map keyed the **property** name; it keys the **local** name — `f` is the member `o.m` reads |
+| array destructuring `const [f] = a` | the array literal is registered and the item is the function the name holds |
+| held instance `const c = new C(); c.m(img)` / `const f = c.m` | an instance registry maps the held name to its class — a held instance is an instance of the class |
+| prototype `const {m} = C.prototype` | the prototype member of a class is the class method |
+| member assigned after the literal `const o={}; o.m=(e)=>…` | the member-assignment registry reads the member the script assigns after the literal |
+| comma alias `const f = (0, o.m)` | a comma expression holds its **last** element — the `0,` prefix is how the script unbinds a method |
+
+### 17.5 The CTO's own evidence on the Scope 3k tree (`f80752c`)
+
+| Proof | Result |
+|---|---|
+| permanent regressions | **26** (`github-sr25.test.ts`) — the fourteen neighbours in both directions (each harmful spelling refused, each benign twin written) + the parity anchor |
+| the fails-before proof (only `src/lib/github.ts` reverted to `a01ae0a`) | **15 failures** — exactly the harmful halves; the anchor and every benign twin pass before and after |
+| the writer suite | **667 / 667** — no regression |
+| the full unit suite | **56 files, 1600 / 1600** |
+| coverage | **74.05 / 66.14 / 77.12 / 77.18** against 55 / 50 / 58 / 57 |
+| the probe battery | **row-identical to the pre-3k baseline** — 21 probes, 28 written rows on both trees, **0 regressions, 0 closures** |
+| the real-route oracle | **45 / 45** — every harmful case **HTTP 400** with no write, no branch, no pull request and no audit trail; every benign twin **HTTP 200** with the write, the pull request and the audit trail |
+| the gate suite | lint **0** · typecheck **0** · vitest **1600/1600** · coverage **74.05/66.14/77.12/77.18** · build **0** · Playwright chromium **79/79** · `npm audit` **Critical 0 / High 0** |
+
+### 17.6 The residuals the closure records, not closes
+
+The twenty-fifth review's three **Lows** are over-refusals — the safe direction — and are recorded,
+not closed: SR25-L1/L2 (a partial application `…bind(…,'x')('alt')` removes `x`, not `alt`, and is
+refused), SR25-L3 (a `then` callback's throw does not reach the `catch` synchronously, and the
+over-refusal is benign). The review's own measurement is the record.
+
 
 
