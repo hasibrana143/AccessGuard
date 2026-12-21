@@ -6850,4 +6850,292 @@ describe('the twenty-second review regressions', () => {
       await expectNoWrite(plan);
     });
   }
+
+  // --------------- the twenty-third review: the arrow method, the catch binding, the inline bound receiver
+
+  /**
+   * The arrow-method family the twenty-third review reproduced (SR23-H1).
+   *
+   * An object literal **arrow method** that writes through its parameter is
+   * the method the shorthand spells: the call of the member is the call of
+   * that function, so its parameters are bound at the call site like any
+   * other function's parameters, and the write through the parameter reaches
+   * the element the call site passed. The arrow spelling must agree with the
+   * shorthand (Construction K), and the verdict must not depend on the
+   * arrow body's layout — every layout below is refused.
+   *
+   * The **free-name twin** of every row is a name the script never binds: it
+   * is another value, so the write it carries leaves the patched element
+   * alone and the fix is written (row 99). The **named other twin** is a
+   * different case: the write of the attribute the fix adds is judged by
+   * name, so the named-other spelling lands on **refused** — exactly like
+   * the shorthand's own named-other twin (`23-H128` refused before the fix)
+   * and like every shipped named-other pin (23-H48b … 23-H78b, probe-23 H3k).
+   *
+   * The block body with a trailing `;` is refused on both halves before the
+   * fix too: the assignment scanner truncates the literal at the `;` inside
+   * the body, so the call through the literal reads as a receiver the
+   * analyser cannot read and fails closed. The free-name spelling of that
+   * layout is refused by the same pre-existing rule; the layout does not
+   * decide the verdict — both layouts are refused.
+   */
+  const ARROW_METHOD_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+    harmfulVerdict: 'refused' | 'written';
+    benignVerdict: 'refused' | 'written';
+  }[] = [
+    {
+      id: '23-H123',
+      shape: 'an object literal arrow method that writes through its parameter',
+      harmful: "const o={m:(e)=>{e.removeAttribute('alt')}}; o.m(document.querySelector('img'))",
+      benign: "const o={m:(e)=>{e.removeAttribute('alt')}}; o.m(other)",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H124',
+      shape: 'an arrow method whose block body ends with a semicolon',
+      harmful: "const o={m:(e)=>{ e.removeAttribute('alt'); }}; o.m(document.querySelector('img'))",
+      benign: "const o={m:(e)=>{ e.removeAttribute('alt'); }}; o.m(document.getElementById('other'))",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'refused',
+    },
+    {
+      id: '23-H125',
+      shape: 'an arrow method written as a single parameter without parentheses',
+      harmful: "const o={m:e=>{e.removeAttribute('alt')}}; o.m(document.querySelector('img'))",
+      benign: "const o={m:e=>{e.removeAttribute('alt')}}; o.m(other)",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H126',
+      shape: 'an arrow method with an expression body',
+      harmful: "const o={m:e=>e.removeAttribute('alt')}; o.m(document.querySelector('img'))",
+      benign: "const o={m:e=>e.removeAttribute('alt')}; o.m(other)",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H127',
+      shape: 'an arrow method the call site passes the named other element to',
+      harmful: "const o={m:(e)=>{e.removeAttribute('alt')}}; o.m(document.getElementById('other'))",
+      benign: "const o={m:(e)=>{e.removeAttribute('alt')}}; o.m(other)",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H128',
+      shape: 'the method shorthand of the same method (the parity anchor)',
+      harmful: "const o={m(e){e.removeAttribute('alt')}}; o.m(document.querySelector('img'))",
+      benign: "const o={m(e){e.removeAttribute('alt')}}; o.m(other)",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+  ];
+
+  for (const holder of ARROW_METHOD_HOLDERS) {
+    if (holder.harmfulVerdict === 'written') {
+      it(`${holder.id}a: writes a fix when ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+
+    if (holder.benignVerdict === 'written') {
+      it(`${holder.id}b: writes a fix when ${holder.shape} carries another value`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+  }
+
+  /**
+   * The catch-binding family the twenty-third review reproduced (SR23-H2).
+   *
+   * A **catch parameter** holds the value the `try` block throws: the
+   * language binds it, so it is not a free name (row 99) — the script does
+   * not throw on it, the `catch` does. The thrown value decides what the
+   * parameter holds: an element makes the parameter a holder of that
+   * element, so the write through it reaches the patched element and is
+   * refused; a value the analyser cannot place is an unknown holder and
+   * fails closed.
+   *
+   * The **benign control** is the class write: a class write through the
+   * same holder is not the attribute the fix adds, so it stays written
+   * (row 100 — the dangerous surface only). The conventional shape — a
+   * `catch` over an error object — stays writable too: the thrown value is
+   * another value, so the write through it reaches no element of the fix.
+   */
+  const CATCH_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+    harmfulVerdict: 'refused' | 'written';
+    benignVerdict: 'refused' | 'written';
+  }[] = [
+    {
+      id: '23-H129',
+      shape: 'a catch parameter the try block fills with the patched element',
+      harmful: "try { throw document.querySelector('img') } catch(e){ e.removeAttribute('alt') }",
+      benign: "try { throw document.querySelector('img') } catch(e){ e.classList.add('overlay') }",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H130',
+      shape: 'the catch parameter of a try block that throws another value',
+      harmful: "try { null.x } catch(e){ e.removeAttribute('alt') }",
+      benign: "try { throw other } catch(e){ e.removeAttribute('alt') }",
+      harmfulVerdict: 'written',
+      benignVerdict: 'written',
+    },
+  ];
+
+  for (const holder of CATCH_HOLDERS) {
+    if (holder.harmfulVerdict === 'written') {
+      it(`${holder.id}a: writes a fix when ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+
+    if (holder.benignVerdict === 'written') {
+      it(`${holder.id}b: writes a fix when ${holder.shape} carries another value`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+  }
+
+  /**
+   * The inline-bound-receiver family the twenty-third review reproduced
+   * (SR23-H3).
+   *
+   * A **bound method called at once** writes what the method it binds
+   * writes — whatever the spelling of its receiver. The scanner reads the
+   * binding call when the receiver the method is bound to carries brackets,
+   * so the at-once call of the bound function is read from the source: the
+   * inline spelling must agree with the name-held spelling (`23-H132`),
+   * which the shipped pin 21-W3a already refuses.
+   *
+   * The **benign control** of every row is the bound method writing an
+   * attribute the fix does not add: the write reaches no attribute of the
+   * fix, so it stays written (row 100 — the dangerous surface only). A
+   * binding that is not called at once writes nothing: the bound function
+   * is called later, under the name it was given.
+   */
+  const INLINE_BIND_HOLDERS: {
+    id: string;
+    shape: string;
+    harmful: string;
+    benign: string;
+    harmfulVerdict: 'refused' | 'written';
+    benignVerdict: 'refused' | 'written';
+  }[] = [
+    {
+      id: '23-H131',
+      shape: 'a bound method called at once through an inline receiver',
+      harmful:
+        "document.querySelector('img').removeAttribute.bind(document.querySelector('img'))('alt')",
+      benign:
+        "document.querySelector('img').setAttribute.bind(document.querySelector('img'))('title','x')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+    {
+      id: '23-H132',
+      shape: 'the same bound method with the element held in a name first',
+      harmful: "const el=document.querySelector('img'); el.removeAttribute.bind(el)('alt')",
+      benign: "const el=document.querySelector('img'); el.setAttribute.bind(el)('title','x')",
+      harmfulVerdict: 'refused',
+      benignVerdict: 'written',
+    },
+  ];
+
+  for (const holder of INLINE_BIND_HOLDERS) {
+    if (holder.harmfulVerdict === 'written') {
+      it(`${holder.id}a: writes a fix when ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}a: does not patch an element a script takes the alternative text away from through ${holder.shape}`, async () => {
+        holderRepository(holder.harmful);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+
+    if (holder.benignVerdict === 'written') {
+      it(`${holder.id}b: writes a fix when ${holder.shape} carries another value`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectWritten(plan);
+        await expectOneWrite(plan);
+      });
+    } else {
+      it(`${holder.id}b: does not patch an element when ${holder.shape} carries another element`, async () => {
+        holderRepository(holder.benign);
+
+        const plan = await planAltFix();
+        await expectRefused(plan);
+        await expectNoWrite(plan);
+      });
+    }
+  }
 });

@@ -4293,19 +4293,34 @@ function literalMethods(text: string): Map<string, ScriptFunction> {
 
   for (const part of splitTopLevel(trimmed.slice(1, end))) {
     const entry = part.trim();
+    // The shorthand: `name(parameters) { body }`.
     const head = /^([A-Za-z_$][\w$]*)\s*\(/.exec(entry);
-    if (!head) continue;
-    const list = parameterListAt(entry, head[0].length - 1);
-    if (!list) continue;
-    const brace = entry.slice(list.close + 1).match(/^\s*\{/);
-    if (!brace) continue;
-    const open = list.close + 1 + brace[0].length - 1;
-    const close = matchingBracket(entry.slice(open));
-    if (close === -1) continue;
-    methods.set((head[1] ?? '').toLowerCase(), {
-      parameters: parameterNames(list.text),
-      body: entry.slice(open + 1, open + close),
-    });
+    if (head) {
+      const list = parameterListAt(entry, head[0].length - 1);
+      if (!list) continue;
+      const brace = entry.slice(list.close + 1).match(/^\s*\{/);
+      if (!brace) continue;
+      const open = list.close + 1 + brace[0].length - 1;
+      const close = matchingBracket(entry.slice(open));
+      if (close === -1) continue;
+      methods.set((head[1] ?? '').toLowerCase(), {
+        parameters: parameterNames(list.text),
+        body: entry.slice(open + 1, open + close),
+      });
+      continue;
+    }
+
+    // An arrow member: `name: (parameters) => body`, `name: parameter => body`
+    // and the function expression `name: function (parameters) { body }` are
+    // the method the shorthand spells. A member whose value is a function is
+    // a function the analyser can read: the call of the member is the call of
+    // that function, so its parameters are the function's parameters and the
+    // call site binds them like any other function's parameters.
+    const assigned = /^([A-Za-z_$][\w$]*)\s*:\s*/.exec(entry);
+    if (!assigned) continue;
+    const fn = functionExpression(entry.slice(assigned[0].length));
+    if (!fn) continue;
+    methods.set((assigned[1] ?? '').toLowerCase(), fn);
   }
 
   return methods;
@@ -4487,6 +4502,15 @@ function functionDeclarationRanges(content: string): Array<[number, number]> {
   return ranges;
 }
 
+/** The head of a `try` block: the clause that follows it catches what it throws. */
+const TRY_BLOCK_PATTERN = /\btry\s*\{/g;
+
+/** The clause that catches the value the `try` block throws, and its parameter. */
+const CATCH_CLAUSE_PATTERN = /^\s*catch\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/;
+
+/** A value the `try` block throws. */
+const THROW_EXPRESSION_PATTERN = /\bthrow\s+([^\n;]+)/g;
+
 /**
  * The elements a script can reach, by the variables that hold them.
  *
@@ -4653,6 +4677,39 @@ function elementBindings(content: string): ElementBindings {
         continue;
       }
       changed = bindParameter(parameter, value.value, bindings) || changed;
+    }
+
+    // The parameter of a `catch` clause holds the value the `try` block
+    // throws: the language binds it, so it is not a free name (row 99) — the
+    // script does not throw on it, the `catch` does. The thrown value decides
+    // what the parameter holds: an element makes the parameter a holder of
+    // that element, a value the analyser cannot place makes it an unknown
+    // holder, and any other value is another value — a write through it
+    // reaches no element of the fix, so an ordinary `catch` over an error
+    // object stays writable.
+    for (const match of content.matchAll(TRY_BLOCK_PATTERN)) {
+      const open = match.index + match[0].length - 1;
+      const end = matchingBracket(content.slice(open));
+      if (end === -1) continue;
+      const clause = CATCH_CLAUSE_PATTERN.exec(content.slice(open + end + 1));
+      if (!clause) continue;
+      const parameter = clause[1] ?? '';
+      if (!parameter) continue;
+      for (const thrown of content.slice(open + 1, open + end).matchAll(THROW_EXPRESSION_PATTERN)) {
+        const expression = (thrown[1] ?? '').trim();
+        if (!expression) continue;
+        const value = bindings.values.resolve(expression);
+        if (value.kind === 'element') {
+          changed = bindParameter(parameter, expression, bindings) || changed;
+        } else if (value.kind === 'unknown' || value.kind === 'unreadable') {
+          // The thrown value cannot be placed: the parameter may be the
+          // patched element, so it fails closed.
+          if (!bindings.unknown.has(parameter)) {
+            bindings.unknown.add(parameter);
+            changed = true;
+          }
+        }
+      }
     }
 
     // A callback the analyser sees but cannot bind leaves its parameters as
@@ -5466,6 +5523,30 @@ function scriptCalls(content: string): ScriptCall[] {
 }
 
 /**
+ * The arguments of the call that follows a binding call, when it follows.
+ *
+ * `fn.bind(element)('alt')` calls the bound function at once. The scanner
+ * reads the binding call itself when the receiver the method is bound to
+ * carries brackets, so the at-once call is read from the source: the call
+ * that follows the binding is the call of the bound function, and its
+ * arguments are the arguments the bound method receives. A binding that is
+ * not called at once is null: the bound function is called later, under the
+ * name it was given.
+ */
+function atOnceInvocation(content: string, call: ScriptCall): string[] | null {
+  // The callee is the front of the match, so the first parenthesis after it
+  // opens the argument list of the binding call.
+  const open = content.indexOf('(', call.index + call.callee.length);
+  if (open === -1) return null;
+  const binding = callSpan(content, open + 1);
+  if (binding === null) return null;
+  let after = binding.end;
+  while (after < content.length && /\s/.test(content[after] as string)) after++;
+  if (after >= content.length || content[after] !== '(') return null;
+  return callSpan(content, after + 1)?.args ?? null;
+}
+
+/**
  * The writes a script performs.
  *
  * The write side is general: a property assignment, an indexed assignment, a
@@ -5532,8 +5613,37 @@ function scriptWrites(content: string, bindings: ElementBindings): ScriptWrite[]
     // A bound method called at once: `element.removeAttribute.bind(element)('alt')`.
     if (methodName === 'bind') {
       if (method.args === null) {
-        // The binding itself writes nothing: the bound function is called
-        // later, under the name it was given.
+        // The scanner reads the binding call when the receiver the method is
+        // bound to carries brackets, so the at-once call of the bound
+        // function is read from the source. A call that follows the binding
+        // is the call of the bound function, whatever the spelling of its
+        // receiver: the binding argument is the receiver the method is bound
+        // to, and the arguments of the at-once call are the method's
+        // arguments. A binding that is not called at once writes nothing:
+        // the bound function is called later, under the name it was given.
+        const invoked = segments.length >= 2 ? atOnceInvocation(content, call) : null;
+        if (invoked !== null) {
+          const bound = segments[segments.length - 2] ?? null;
+          const boundTo = call.args?.[0] ?? null;
+          const object =
+            boundTo === null
+              ? ({ kind: 'other', reach: null } as ChainObject)
+              : chainObject(boundTo, bindings);
+          if (object.kind === 'unreadable') {
+            writes.push(unresolvedAttributeWrite(object.reach));
+            continue;
+          }
+          if (object.kind !== 'element') continue;
+          if (!bound?.name) {
+            // The bound method cannot be read: it is a write the analyser cannot
+            // follow, so it fails closed.
+            writes.push(unresolvedAttributeWrite(object.reach));
+            continue;
+          }
+          if (isPureReadMethod(bound.name)) continue;
+          const reach = boundTo ? expressionReach(boundTo, bindings) : null;
+          writes.push(methodWrite(bound.name, receiver, reach ?? object.reach, invoked));
+        }
         continue;
       }
       const bound = segments[segments.length - 2] ?? null;
