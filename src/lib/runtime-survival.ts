@@ -23,6 +23,7 @@ import {
   targetElementTag,
 } from '@/lib/fix-verification';
 import { parseHtmlTags, decodeHtmlEntities } from '@/lib/html-attributes';
+import { visibleTextContent } from '@/lib/ast-patch';
 
 export type RuntimeSurvivalStatus = 'survived' | 'destroyed' | 'unverified';
 
@@ -45,6 +46,15 @@ export interface RuntimeSurvivalInput {
 /** How long the scripts are given to settle after the page loads. */
 const DEFAULT_SETTLE_MS = 500;
 
+/**
+ * The hard bound on one fix's measurement (SR27-M1). A repository whose scripts
+ * block — a busy-wait, a long synchronous loop — must not hold the one-of-two
+ * verification semaphore for `scripts × candidates × the per-page timeout`. The
+ * injection loop stops at this deadline and the fix is refused (`unverified`,
+ * the safe direction), so the planning phase stays bounded.
+ */
+const FIX_DEADLINE_MS = 20_000;
+
 /** The attribute map a single tag carries, lower-cased names, decoded values. */
 function attributeMap(
   attributes: Array<{ name: string; value: string }>
@@ -54,6 +64,11 @@ function attributeMap(
     map.set(attribute.name.toLowerCase(), decodeHtmlEntities(attribute.value));
   }
   return map;
+}
+
+/** Normalise a text for comparison: collapse whitespace, trim. */
+function normalizeText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -130,12 +145,12 @@ export async function verifyRuntimeSurvival(
             : topLevel;
           target = sameKind.length === 1 ? (sameKind[0] ?? null) : null;
         }
-        if (!target) return { found: false, attributes: {} as Record<string, string> };
+        if (!target) return { found: false, attributes: {} as Record<string, string>, text: '' };
         const attributes: Record<string, string> = {};
         for (const attribute of Array.from(target.attributes)) {
           attributes[attribute.name.toLowerCase()] = attribute.value;
         }
-        return { found: true, attributes };
+        return { found: true, attributes, text: target.textContent ?? '' };
       },
       { id: targetId, tag: targetTag }
     );
@@ -150,12 +165,29 @@ export async function verifyRuntimeSurvival(
 
     const patched = new Map(Object.entries(before.attributes));
     const effect = fixEffect(original, patched);
+    // The text the fix establishes: a `link-name` / `button-name` remediation's
+    // effect is the element's text, not an attribute (SR27-H2), so the read-back
+    // measures the text too — a script that empties it destroys the fix.
+    const originalText = normalizeText(visibleTextContent(input.elementHtml ?? ''));
+    const beforeText = normalizeText(before.text);
+    const textEffect = beforeText !== originalText ? beforeText : null;
 
     // Run the repository's scripts the way the page would: inline scripts the
     // parser executes. The sandbox (CSP, aborted routes, closed WebSockets,
-    // blocked service workers) bounds what a script can reach.
+    // blocked service workers) bounds what a script can reach. The injection
+    // loop is bounded by the per-fix deadline: a blocking script must not hold
+    // the verification semaphore, so the loop stops and the fix is refused.
+    const fixDeadline = Date.now() + FIX_DEADLINE_MS;
     for (const script of scripts) {
       if (!script.trim()) continue;
+      if (Date.now() > fixDeadline) {
+        return {
+          status: 'unverified',
+          reason:
+            'the runtime survival check exceeded its per-fix deadline — a repository script is blocking',
+          destroyedAttributes: [],
+        };
+      }
       try {
         await page.addScriptTag({ content: script });
       } catch {
@@ -209,12 +241,12 @@ export async function verifyRuntimeSurvival(
             : topLevel;
           target = sameKind.length === 1 ? (sameKind[0] ?? null) : null;
         }
-        if (!target) return { found: false, attributes: {} as Record<string, string> };
+        if (!target) return { found: false, attributes: {} as Record<string, string>, text: '' };
         const attributes: Record<string, string> = {};
         for (const attribute of Array.from(target.attributes)) {
           attributes[attribute.name.toLowerCase()] = attribute.value;
         }
-        return { found: true, attributes };
+        return { found: true, attributes, text: target.textContent ?? '' };
       },
       { id: targetId, tag: targetTag }
     );
@@ -232,29 +264,39 @@ export async function verifyRuntimeSurvival(
     for (const [name, value] of effect) {
       if (afterMap.get(name) !== value) destroyed.push(name);
     }
+    const textDestroyed = textEffect !== null && normalizeText(after.text) !== textEffect;
 
-    if (destroyed.length > 0) {
+    if (destroyed.length > 0 || textDestroyed) {
+      const what = [
+        destroyed.length > 0 ? `attribute(s) ${destroyed.join(', ')}` : '',
+        textDestroyed ? 'the text the fix establishes' : '',
+      ]
+        .filter(part => part !== '')
+        .join(' and ');
       return {
         status: 'destroyed',
-        reason: `a repository script changed the fix's own attribute(s): ${destroyed.join(', ')}`,
+        reason: `a repository script changed the fix's own ${what}`,
         destroyedAttributes: destroyed,
       };
     }
 
-    if (effect.size === 0) {
-      // The remediation carries no attribute difference from the original — a
-      // no-op the upstream checks reject. Nothing was destroyed; report it as
-      // survived rather than unverified so the gate does not mask the real issue.
+    if (effect.size === 0 && textEffect === null) {
+      // The remediation carries no attribute or text difference from the
+      // original — a no-op the upstream checks reject. Nothing was destroyed;
+      // report it as survived rather than unverified so the gate does not mask
+      // the real issue.
       return {
         status: 'survived',
-        reason: 'the fix establishes no attribute difference to measure',
+        reason: 'the fix establishes no measurable difference to check',
         destroyedAttributes: [],
       };
     }
 
     return {
       status: 'survived',
-      reason: `the fix survives the repository's scripts (${effect.size} attribute(s) held)`,
+      reason: `the fix survives the repository's scripts (${effect.size} attribute(s)${
+        textEffect !== null ? ' and its text' : ''
+      } held)`,
       destroyedAttributes: [],
     };
   } catch (error) {

@@ -106,4 +106,42 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: run the scripts, re
     );
     expect(verdict.status).toBe('unverified');
   }, 30_000);
+
+  // SR27-H2: a link-name / button-name remediation's effect is the element's
+  // TEXT, not an attribute. The read-back measures the text too, so a script
+  // that empties it is caught — it was `survived` (an empty attribute effect)
+  // before the text read-back.
+  const linkInput = (script: string) => ({
+    id: 'v1',
+    ruleId: 'link-name',
+    elementHtml: '<a id="target" href="/x"></a>',
+    remediationCode: '<a id="target" href="/x">Home</a>',
+  });
+
+  it('destroys a text-effect fix when a script empties the text (SR27-H2)', async () => {
+    const verdict = await verifyRuntimeSurvival(
+      browser,
+      linkInput('empty'),
+      scriptsOf("document.querySelector('#target').textContent=''")
+    );
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
+
+  it('destroys a text-effect fix when a script replaces the text (SR27-H2)', async () => {
+    const verdict = await verifyRuntimeSurvival(
+      browser,
+      linkInput('replace'),
+      scriptsOf("document.querySelector('#target').textContent='Click here'")
+    );
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
+
+  it('keeps a text-effect fix when a script does not touch the text (SR27-H2 benign)', async () => {
+    const verdict = await verifyRuntimeSurvival(
+      browser,
+      linkInput('read'),
+      scriptsOf("document.querySelector('#target').getAttribute('href')")
+    );
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+  }, 30_000);
 });

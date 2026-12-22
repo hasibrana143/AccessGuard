@@ -39,6 +39,12 @@ import { createAuditLogWithRetry } from '@/lib/audit';
 // Re-exported for existing importers.
 export { MIN_FIX_CONFIDENCE } from '@/lib/fix-verification';
 
+// The batch deadline for the runtime-survival phase of one create-PR request
+// (SR27-M1). It bounds the whole measurement so a repository whose scripts
+// block cannot hold the verification semaphore for scripts × candidates; the
+// per-fix deadline inside the check bounds each individual measurement.
+const RUNTIME_SURVIVAL_BATCH_DEADLINE_MS = 90_000;
+
 // Type for violation with project
 type ViolationWithProject = {
   id: string;
@@ -286,29 +292,59 @@ export async function POST(request: NextRequest) {
     // browser is held for the whole planning phase (a slot of the same
     // concurrency semaphore the snippet verification uses) and handed to the
     // planner as the runner; a fix the scripts destroy is refused before its
-    // file is patched. When no browser can be taken, the planner runs without
-    // the runner and the static prediction stays the only runtime gate.
+    // file is patched.
+    //
+    // The runner is always supplied, and it fails closed: when the verification
+    // browser could not be taken, a fix the runtime check cannot measure is
+    // refused rather than judged by the static prediction alone — the static
+    // prediction re-opens the holes the structural fix closed (SR27-M2), so a
+    // degraded browser must withhold the fix, not silently write it. A
+    // repository that carries no runtime script needs no measurement, so it is
+    // not withheld for a browser that was never needed.
     let repositoryPlan: RepositoryFixPlan;
     try {
-      repositoryPlan = await withVerificationBrowser(browser =>
-        planRepositoryFixes(
+      repositoryPlan = await withVerificationBrowser(browser => {
+        // The batch deadline bounds the whole runtime-survival phase of one
+        // planning request (SR27-M1): a repository whose scripts block cannot
+        // hold the one-of-two verification semaphore for scripts × candidates —
+        // once the deadline is reached the remaining fixes are refused
+        // (unverified, the safe direction) and the slot is released. The
+        // per-fix deadline inside the check bounds each measurement.
+        const batchDeadline = Date.now() + RUNTIME_SURVIVAL_BATCH_DEADLINE_MS;
+        return planRepositoryFixes(
           githubToken,
           owner,
           repo,
           defaultBranch,
           violationsWithFixes.map(toViolationForPR),
-          browser
-            ? async (input, scripts) => {
-                try {
-                  return await verifyRuntimeSurvival(browser, input, scripts);
-                } catch (err) {
-                  logger.error({ err }, 'Runtime survival check failed for a candidate fix');
-                  return { status: 'unverified' as const, reason: 'the runtime survival check could not run' };
-                }
-              }
-            : undefined
-        )
-      );
+          async (input, scripts) => {
+            if (!browser) {
+              return scripts.length > 0
+                ? ({
+                    status: 'unverified' as const,
+                    reason:
+                      'the verification browser is unavailable, so the runtime survival check could not run',
+                  })
+                : ({
+                    status: 'survived' as const,
+                    reason: 'the repository carries no runtime script to measure',
+                  });
+            }
+            if (Date.now() > batchDeadline) {
+              return {
+                status: 'unverified' as const,
+                reason: 'the runtime survival batch deadline for this request was reached',
+              };
+            }
+            try {
+              return await verifyRuntimeSurvival(browser, input, scripts);
+            } catch (err) {
+              logger.error({ err }, 'Runtime survival check failed for a candidate fix');
+              return { status: 'unverified' as const, reason: 'the runtime survival check could not run' };
+            }
+          }
+        );
+      });
     } catch (err) {
       logger.error({ err }, 'Failed to plan repository fixes');
       repositoryPlan = {
