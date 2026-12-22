@@ -1,0 +1,271 @@
+// The runtime survival check — the second gate of the create-PR flow, and the
+// structural answer to the whack-a-mole loop: instead of *predicting* statically
+// whether a repository script will destroy the fix, this *measures* it. The
+// repository's own scripts are run against the patched element in the sandboxed
+// verification browser, and the browser's own DOM is read back: does the fix
+// still hold?
+//
+// A script executes here exactly as it would in the customer's browser, so no
+// spelling of "obtain a function" — a factory, a getter, a subclass, a bound
+// method, a comma alias, an iteration — can hide from it. The read-back is the
+// fix's own effect (the attributes the remediation adds or changes on the
+// patched element), so a script that touches an unrelated attribute does not
+// over-refuse.
+//
+// This is measure-don't-predict. The static writer (`src/lib/github.ts`) stays
+// as the fast first line; this gate is the authority for what survives it.
+
+import type { Browser } from 'playwright';
+import {
+  buildVerificationDocument,
+  createVerificationContext,
+  targetElementId,
+  targetElementTag,
+} from '@/lib/fix-verification';
+import { parseHtmlTags, decodeHtmlEntities } from '@/lib/html-attributes';
+
+export type RuntimeSurvivalStatus = 'survived' | 'destroyed' | 'unverified';
+
+export interface RuntimeSurvivalVerdict {
+  status: RuntimeSurvivalStatus;
+  reason: string;
+  /** The attributes a script removed or changed away from the fix's effect. */
+  destroyedAttributes: string[];
+}
+
+export interface RuntimeSurvivalInput {
+  id: string;
+  ruleId: string;
+  /** The element the fix targets, as it was before the fix. */
+  elementHtml: string | null;
+  /** The remediation — the patched element. */
+  remediationCode: string;
+}
+
+/** How long the scripts are given to settle after the page loads. */
+const DEFAULT_SETTLE_MS = 500;
+
+/** The attribute map a single tag carries, lower-cased names, decoded values. */
+function attributeMap(
+  attributes: Array<{ name: string; value: string }>
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const attribute of attributes) {
+    map.set(attribute.name.toLowerCase(), decodeHtmlEntities(attribute.value));
+  }
+  return map;
+}
+
+/**
+ * The fix's effect: the attributes the patched element carries that the original
+ * element did not, or carried with a different value. A script that undoes any
+ * of these undoes the fix; a script that touches an unrelated attribute does not.
+ */
+function fixEffect(
+  original: Map<string, string>,
+  patched: Map<string, string>
+): Map<string, string> {
+  const effect = new Map<string, string>();
+  for (const [name, value] of patched) {
+    if (!original.has(name) || original.get(name) !== value) effect.set(name, value);
+  }
+  return effect;
+}
+
+/**
+ * Run the repository's scripts against the patched element and read back whether
+ * the fix survives.
+ *
+ * `survived` — every script ran and the fix's attributes still hold.
+ * `destroyed` — a script removed or changed one of the fix's attributes (or
+ * removed the patched element), so the fix would be lost in the customer's
+ * browser.
+ * `unverified` — the measurement could not run (no target, a render or settle
+ * failure). Never a pass: the gate fails closed.
+ */
+export async function verifyRuntimeSurvival(
+  browser: Browser,
+  input: RuntimeSurvivalInput,
+  scripts: string[],
+  settleMs: number = DEFAULT_SETTLE_MS
+): Promise<RuntimeSurvivalVerdict> {
+  const targetId = targetElementId(input.elementHtml);
+  const targetTag = targetElementTag(input.elementHtml);
+
+  if (!input.remediationCode.trim()) {
+    return { status: 'unverified', reason: 'the remediation is empty', destroyedAttributes: [] };
+  }
+
+  // The original element's attributes, to diff the patched element against.
+  const original = input.elementHtml
+    ? attributeMap(parseHtmlTags(input.elementHtml)[0]?.attributes ?? [])
+    : new Map<string, string>();
+
+  const context = await createVerificationContext(browser);
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    await page.setContent(buildVerificationDocument(input.remediationCode), {
+      waitUntil: 'domcontentloaded',
+    });
+
+    // Identify the patched element and snapshot the fix's effect before any
+    // script runs. The id names it when the original carries one; otherwise the
+    // outermost element of the original's kind is the patched one. An element
+    // that cannot be identified cannot be measured, so the fix stays unverified.
+    const before = await page.evaluate(
+      ({ id, tag }: { id: string | null; tag: string | null }) => {
+        const elements = Array.from(document.body.querySelectorAll('*')).filter(
+          element => !['META', 'LINK', 'STYLE', 'SCRIPT', 'TITLE'].includes(element.tagName)
+        );
+        const topLevel = elements.filter(
+          element => !elements.some(other => other !== element && other.contains(element))
+        );
+        let target: Element | null = null;
+        if (id) {
+          target = document.getElementById(id);
+        } else {
+          const sameKind = tag
+            ? topLevel.filter(element => element.tagName.toLowerCase() === tag)
+            : topLevel;
+          target = sameKind.length === 1 ? (sameKind[0] ?? null) : null;
+        }
+        if (!target) return { found: false, attributes: {} as Record<string, string> };
+        const attributes: Record<string, string> = {};
+        for (const attribute of Array.from(target.attributes)) {
+          attributes[attribute.name.toLowerCase()] = attribute.value;
+        }
+        return { found: true, attributes };
+      },
+      { id: targetId, tag: targetTag }
+    );
+
+    if (!before.found) {
+      return {
+        status: 'unverified',
+        reason: 'the patched element cannot be identified in the rendered remediation',
+        destroyedAttributes: [],
+      };
+    }
+
+    const patched = new Map(Object.entries(before.attributes));
+    const effect = fixEffect(original, patched);
+
+    // Run the repository's scripts the way the page would: inline scripts the
+    // parser executes. The sandbox (CSP, aborted routes, closed WebSockets,
+    // blocked service workers) bounds what a script can reach.
+    for (const script of scripts) {
+      if (!script.trim()) continue;
+      try {
+        await page.addScriptTag({ content: script });
+      } catch {
+        // A script that fails to parse or install cannot mutate the element; the
+        // read-back below is the authority on what survived.
+      }
+    }
+
+    // Settle: let the load event, pending promises and timers drain so an
+    // asynchronous mutation lands before the element is read back. Bounded — a
+    // script that schedules a mutation beyond this window is the static
+    // predictor's fail-closed residual, not this gate's.
+    await page.evaluate(
+      (cap: number) =>
+        new Promise(resolve => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            resolve(undefined);
+          };
+          const drain = (rounds: number) => {
+            if (rounds <= 0) {
+              setTimeout(finish, 0);
+              return;
+            }
+            setTimeout(() => drain(rounds - 1), 0);
+          };
+          if (document.readyState === 'complete') drain(3);
+          else window.addEventListener('load', () => drain(3));
+          setTimeout(finish, cap);
+        }),
+      settleMs
+    );
+
+    // Read the patched element back after the scripts ran.
+    const after = await page.evaluate(
+      ({ id, tag }: { id: string | null; tag: string | null }) => {
+        const elements = Array.from(document.body.querySelectorAll('*')).filter(
+          element => !['META', 'LINK', 'STYLE', 'SCRIPT', 'TITLE'].includes(element.tagName)
+        );
+        const topLevel = elements.filter(
+          element => !elements.some(other => other !== element && other.contains(element))
+        );
+        let target: Element | null = null;
+        if (id) {
+          target = document.getElementById(id);
+        } else {
+          const sameKind = tag
+            ? topLevel.filter(element => element.tagName.toLowerCase() === tag)
+            : topLevel;
+          target = sameKind.length === 1 ? (sameKind[0] ?? null) : null;
+        }
+        if (!target) return { found: false, attributes: {} as Record<string, string> };
+        const attributes: Record<string, string> = {};
+        for (const attribute of Array.from(target.attributes)) {
+          attributes[attribute.name.toLowerCase()] = attribute.value;
+        }
+        return { found: true, attributes };
+      },
+      { id: targetId, tag: targetTag }
+    );
+
+    if (!after.found) {
+      return {
+        status: 'destroyed',
+        reason: 'a repository script removed the patched element',
+        destroyedAttributes: Array.from(effect.keys()),
+      };
+    }
+
+    const afterMap = new Map(Object.entries(after.attributes));
+    const destroyed: string[] = [];
+    for (const [name, value] of effect) {
+      if (afterMap.get(name) !== value) destroyed.push(name);
+    }
+
+    if (destroyed.length > 0) {
+      return {
+        status: 'destroyed',
+        reason: `a repository script changed the fix's own attribute(s): ${destroyed.join(', ')}`,
+        destroyedAttributes: destroyed,
+      };
+    }
+
+    if (effect.size === 0) {
+      // The remediation carries no attribute difference from the original — a
+      // no-op the upstream checks reject. Nothing was destroyed; report it as
+      // survived rather than unverified so the gate does not mask the real issue.
+      return {
+        status: 'survived',
+        reason: 'the fix establishes no attribute difference to measure',
+        destroyedAttributes: [],
+      };
+    }
+
+    return {
+      status: 'survived',
+      reason: `the fix survives the repository's scripts (${effect.size} attribute(s) held)`,
+      destroyedAttributes: [],
+    };
+  } catch (error) {
+    return {
+      status: 'unverified',
+      reason: `the runtime survival check could not run: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      destroyedAttributes: [],
+    };
+  } finally {
+    await context.close().catch(() => {});
+  }
+}

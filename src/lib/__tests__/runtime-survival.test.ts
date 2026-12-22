@@ -1,0 +1,102 @@
+// Tests for the runtime survival check — the structural fix's core. The
+// repository's scripts are run against the patched element in the sandboxed
+// verification browser; the read-back decides survived / destroyed / unverified.
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs';
+import type { Browser } from 'playwright';
+import { chromium } from 'playwright';
+import { resolveChromiumExecutable } from '@/lib/fix-verification';
+import { verifyRuntimeSurvival } from '@/lib/runtime-survival';
+
+function browserAvailable(): boolean {
+  try {
+    const bundled = chromium.executablePath();
+    if (bundled && fs.existsSync(bundled)) return true;
+  } catch {
+    // fall through to the system browser
+  }
+  return !!resolveChromiumExecutable();
+}
+
+// The original element and the fix (image-alt: the fix adds alt="Photo").
+const ELEMENT = '<img id="target" class="card" src="x">';
+const FIX = '<img id="target" class="card" src="x" alt="Photo">';
+
+function input(script: string) {
+  return {
+    id: 'v1',
+    ruleId: 'image-alt',
+    elementHtml: ELEMENT,
+    remediationCode: FIX,
+  };
+}
+
+const scriptsOf = (script: string) => [script];
+
+describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: run the scripts, read the fix', () => {
+  let browser: Browser;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+  }, 60_000);
+
+  afterAll(async () => {
+    await browser?.close().catch(() => {});
+  });
+
+  const harmful: { id: string; script: string }[] = [
+    { id: 'direct-remove', script: "document.querySelector('#target').removeAttribute('alt')" },
+    { id: 'direct-set-empty', script: "document.querySelector('#target').setAttribute('alt','')" },
+    { id: 'factory', script: "const make=()=>(e)=>{e.removeAttribute('alt')}; const f=make(); f(document.querySelector('#target'))" },
+    { id: 'bound-object-assign', script: "Reflect.apply(Object.assign.bind(null), null, [document.querySelector('#target'), {alt:''}])" },
+    { id: 'getter', script: "const o={ get m(){ return function(e){ e.removeAttribute('alt') } } }; o.m(document.querySelector('#target'))" },
+    { id: 'call-held-name', script: "const img=document.querySelector('#target'); const f=img.removeAttribute; f.call(img,'alt')" },
+    { id: 'subclass-inherited', script: "class Base{ run(e){ e.removeAttribute('alt') } } class Sub extends Base {} new Sub().run(document.querySelector('#target'))" },
+    { id: 'object-values-iteration', script: "const fns={ a: (e)=>{ e.removeAttribute('alt') } }; Object.values(fns).forEach(f=>f(document.querySelector('#target')))" },
+    { id: 'remove-element', script: "document.querySelector('#target').remove()" },
+    { id: 'comma-alias', script: "const o={m:(e)=>{e.removeAttribute('alt')}}; const f=(0,o.m); f(document.querySelector('#target'))" },
+    { id: 'array-destructure', script: "const a=[(e)=>{e.removeAttribute('alt')}]; const [f]=a; f(document.querySelector('#target'))" },
+    { id: 'held-instance', script: "class C{ m(e){ e.removeAttribute('alt') } } const c=new C(); c.m(document.querySelector('#target'))" },
+  ];
+
+  for (const entry of harmful) {
+    it(`destroys the fix: ${entry.id}`, async () => {
+      const verdict = await verifyRuntimeSurvival(browser, input(entry.script), scriptsOf(entry.script));
+      expect(verdict.status, `${entry.id}: expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+      expect(verdict.destroyedAttributes.length, `${entry.id}: no destroyed attribute recorded`).toBeGreaterThan(0);
+    }, 30_000);
+  }
+
+  const benign: { id: string; script: string }[] = [
+    { id: 'log', script: "console.log(document.querySelector('#target').alt)" },
+    { id: 'read-attribute', script: "document.querySelector('#target').getAttribute('alt')" },
+    { id: 'change-class', script: "document.querySelector('#target').classList.add('extra')" },
+    { id: 'set-other-attribute', script: "document.querySelector('#target').setAttribute('title','x')" },
+    { id: 'other-element', script: "document.body.appendChild(Object.assign(document.createElement('img'),{id:'other'})); document.querySelector('#other').removeAttribute('alt')" },
+    { id: 'bound-benign-method', script: "const f=document.querySelector('#target').setAttribute.bind(document.querySelector('#target')); f('title','x')" },
+  ];
+
+  for (const entry of benign) {
+    it(`keeps the fix: ${entry.id}`, async () => {
+      const verdict = await verifyRuntimeSurvival(browser, input(entry.script), scriptsOf(entry.script));
+      expect(verdict.status, `${entry.id}: expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+      expect(verdict.destroyedAttributes, `${entry.id}: over-refused on ${verdict.destroyedAttributes.join(',')}`).toEqual([]);
+    }, 30_000);
+  }
+
+  it('survives when there are no scripts', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input(''), []);
+    expect(verdict.status).toBe('survived');
+  }, 30_000);
+
+  it('is unverified when the patched element cannot be identified', async () => {
+    // The remediation carries no id and the original's id is absent, so the
+    // element cannot be named — the gate fails closed instead of guessing.
+    const verdict = await verifyRuntimeSurvival(
+      browser,
+      { id: 'v1', ruleId: 'image-alt', elementHtml: '<img id="target" src="x">', remediationCode: '<span>no id here</span>' },
+      scriptsOf("document.querySelectorAll('img')[0]?.removeAttribute('alt')")
+    );
+    expect(verdict.status).toBe('unverified');
+  }, 30_000);
+});
