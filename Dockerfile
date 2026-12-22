@@ -1,5 +1,5 @@
 # Build stage
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 
 # Install OpenSSL (required by Prisma) and build tools
@@ -28,7 +28,7 @@ RUN NEXTAUTH_SECRET=$(openssl rand -hex 64) \
     npm run build
 
 # Runtime stage
-FROM node:22-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 
 # Install OpenSSL and Puppeteer dependencies
