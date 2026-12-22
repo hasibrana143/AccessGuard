@@ -43,6 +43,31 @@ export interface RuntimeSurvivalInput {
   remediationCode: string | null;
 }
 
+/**
+ * One runtime script of the repository: the path it lives at and its content.
+ * The path lets the check serve the repository's own modules so an ES module's
+ * relative `import` resolves to the file it names (SR27-H1) — a script the
+ * planner collected but could not place at a URL would not execute, and a module
+ * that does not execute is a module whose mutation is never measured.
+ */
+export interface RuntimeScriptFile {
+  path: string;
+  content: string;
+}
+
+/**
+ * A script that carries ES module syntax. `import` / `export` is a parse error
+ * as a classic script, so such a script must be injected as a module and served
+ * from a URL for its imports to resolve. The test is deliberately broad (the
+ * words `import` / `export` anywhere): a classic script that merely mentions
+ * them is still valid as a module, so the broad test never sends a real module
+ * down the classic path — the only direction that loses a fix.
+ */
+const MODULE_SYNTAX = /\b(?:import|export)\b/;
+
+/** The origin the module path serves the page and the repository's scripts from. */
+const VERIFICATION_BASE_URL = 'http://accessguard-verification.invalid/';
+
 /** How long the scripts are given to settle after the page loads. */
 const DEFAULT_SETTLE_MS = 500;
 
@@ -88,6 +113,26 @@ function fixEffect(
 }
 
 /**
+ * The files the module path serves (SR27-H1): the page under test — the
+ * remediation, with the sandbox CSP — at the origin root, and every collected
+ * script at its repository path, so a module's relative `import` resolves to the
+ * repository's own file. An inline script's collected path carries a
+ * `#fragment` marker; the fragment is dropped so the key is a pathname the route
+ * handler can match. Everything the map does not name is still aborted.
+ */
+function moduleFileMap(remediationCode: string, scripts: RuntimeScriptFile[]): Map<string, string> {
+  const files = new Map<string, string>();
+  // The page under test carries the module CSP so the module's own-origin
+  // imports load (SR27-H1); the sandbox still aborts every external request.
+  files.set('', buildVerificationDocument(remediationCode, true));
+  for (const script of scripts) {
+    const pathname = (script.path.replace(/^\/+/, '').split('#')[0] ?? '').trim();
+    if (pathname) files.set(pathname, script.content);
+  }
+  return files;
+}
+
+/**
  * Run the repository's scripts against the patched element and read back whether
  * the fix survives.
  *
@@ -101,7 +146,7 @@ function fixEffect(
 export async function verifyRuntimeSurvival(
   browser: Browser,
   input: RuntimeSurvivalInput,
-  scripts: string[],
+  scripts: RuntimeScriptFile[],
   settleMs: number = DEFAULT_SETTLE_MS
 ): Promise<RuntimeSurvivalVerdict> {
   const targetId = targetElementId(input.elementHtml);
@@ -116,13 +161,28 @@ export async function verifyRuntimeSurvival(
     ? attributeMap(parseHtmlTags(input.elementHtml)[0]?.attributes ?? [])
     : new Map<string, string>();
 
-  const context = await createVerificationContext(browser);
+  // The module path (SR27-H1): when a script carries ES module syntax, the page
+  // and the repository's own scripts are served from an in-sandbox origin so a
+  // module's relative `import` resolves, and the module is injected as a module.
+  // `import` / `export` is a parse error as a classic script — its code never
+  // runs and the read-back would judge an unexecuted module `survived`. A
+  // repository without module syntax keeps the classic path (setContent, every
+  // route aborted) exactly as it was.
+  const hasModuleSyntax = scripts.some(script => MODULE_SYNTAX.test(script.content));
+  const context = await createVerificationContext(
+    browser,
+    hasModuleSyntax ? moduleFileMap(input.remediationCode, scripts) : undefined
+  );
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
-    await page.setContent(buildVerificationDocument(input.remediationCode), {
-      waitUntil: 'domcontentloaded',
-    });
+    if (hasModuleSyntax) {
+      await page.goto(VERIFICATION_BASE_URL, { waitUntil: 'load' });
+    } else {
+      await page.setContent(buildVerificationDocument(input.remediationCode), {
+        waitUntil: 'domcontentloaded',
+      });
+    }
 
     // Identify the patched element and snapshot the fix's effect before any
     // script runs. The id names it when the original carries one; otherwise the
@@ -179,7 +239,7 @@ export async function verifyRuntimeSurvival(
     // the verification semaphore, so the loop stops and the fix is refused.
     const fixDeadline = Date.now() + FIX_DEADLINE_MS;
     for (const script of scripts) {
-      if (!script.trim()) continue;
+      if (!script.content.trim()) continue;
       if (Date.now() > fixDeadline) {
         return {
           status: 'unverified',
@@ -189,7 +249,14 @@ export async function verifyRuntimeSurvival(
         };
       }
       try {
-        await page.addScriptTag({ content: script });
+        // A script carrying ES module syntax is injected as a module — its
+        // relative imports resolve against the served origin — and a classic
+        // script stays classic.
+        if (MODULE_SYNTAX.test(script.content)) {
+          await page.addScriptTag({ content: script.content, type: 'module' });
+        } else {
+          await page.addScriptTag({ content: script.content });
+        }
       } catch {
         // A script that fails to parse or install cannot mutate the element; the
         // read-back below is the authority on what survived.

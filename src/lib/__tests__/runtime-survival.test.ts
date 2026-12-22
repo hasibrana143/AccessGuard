@@ -31,7 +31,7 @@ function input(script: string) {
   };
 }
 
-const scriptsOf = (script: string) => [script];
+const scriptsOf = (script: string) => [{ path: 'test.js', content: script }];
 
 describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: run the scripts, read the fix', () => {
   let browser: Browser;
@@ -142,6 +142,45 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: run the scripts, re
       linkInput('read'),
       scriptsOf("document.querySelector('#target').getAttribute('href')")
     );
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+  }, 30_000);
+
+  // SR27-H1: an ES module script must execute. A classic addScriptTag cannot
+  // parse `import`/`export`, so a module that destroys the fix was `survived`.
+  // The module path serves the page and the repository's own modules from an
+  // in-sandbox origin, so a relative import resolves and the module runs.
+  const MODULE_DESTROY = "export function destroy(img){ img.removeAttribute('alt'); }";
+
+  it('destroys the fix via a static-import module (SR27-H1 p13)', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input('p13'), [
+      {
+        path: 'index.html#inline-script-1',
+        content: "import { destroy } from './mod.js'; destroy(document.querySelector('#target'));",
+      },
+      { path: 'mod.js', content: MODULE_DESTROY },
+    ]);
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
+
+  it('destroys the fix via a dynamic-import module (SR27-H1 p15)', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input('p15'), [
+      {
+        path: 'index.html#inline-script-1',
+        content: "import('./mod.js').then(function(m){ m.destroy(document.querySelector('#target')); });",
+      },
+      { path: 'mod.js', content: MODULE_DESTROY },
+    ]);
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
+
+  it('keeps the fix for a benign module (SR27-H1 benign)', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input('benign-module'), [
+      {
+        path: 'index.html#inline-script-1',
+        content: "import { log } from './mod.js'; log(document.querySelector('#target'));",
+      },
+      { path: 'mod.js', content: "export function log(img){ console.log(img.alt); }" },
+    ]);
     expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
   }, 30_000);
 });

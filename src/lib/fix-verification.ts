@@ -63,9 +63,27 @@ const VERIFICATION_CSP =
   "frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; " +
   "form-action 'none'; worker-src 'none'; manifest-src 'none'";
 
+/**
+ * The CSP for the runtime survival check's module path (SR27-H1). An ES module's
+ * `import` is a script fetch from the page's own origin, so `script-src` must
+ * allow `'self'` for the module graph to load — `'unsafe-inline'` alone blocks
+ * the import and the module never runs. This widens nothing that reaches the
+ * network: the sandbox route handler still aborts every request that is not a
+ * repository file the check itself serves, and `connect-src 'none'` still blocks
+ * fetch / WebSocket / beacon, so a script can load the repository's own modules
+ * and nothing else.
+ */
+const MODULE_VERIFICATION_CSP =
+  "default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; " +
+  "connect-src 'none'; img-src 'none'; font-src 'none'; media-src 'none'; " +
+  "frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; " +
+  "form-action 'none'; worker-src 'none'; manifest-src 'none'";
+
 /** The document the verification browser renders. */
-export function buildVerificationDocument(remediationCode: string): string {
-  const csp = `<meta http-equiv="Content-Security-Policy" content="${VERIFICATION_CSP}">`;
+export function buildVerificationDocument(remediationCode: string, moduleMode = false): string {
+  const csp = `<meta http-equiv="Content-Security-Policy" content="${
+    moduleMode ? MODULE_VERIFICATION_CSP : VERIFICATION_CSP
+  }">`;
 
   if (/<head[\s>]/i.test(remediationCode)) {
     return remediationCode.replace(/<head([^>]*)>/i, `<head$1>${csp}`);
@@ -83,10 +101,37 @@ export function buildVerificationDocument(remediationCode: string): string {
  * A browser context that untrusted markup cannot use to reach the network:
  * every HTTP request is aborted, every WebSocket is closed and service workers
  * are blocked.
+ *
+ * `serveFiles` widens the route handler for the runtime survival check's module
+ * path (SR27-H1): a request whose pathname is a key of the map is fulfilled with
+ * its content — the repository's own scripts and the page under test, served so
+ * an ES module's relative `import` resolves — and **every other request is still
+ * aborted**. The sandbox keeps its property that matters: nothing reaches the
+ * network, so a repository script cannot exfiltrate or load a remote resource;
+ * it can only read the files the check itself serves. With no `serveFiles`, the
+ * context aborts every route, exactly as before.
  */
-export async function createVerificationContext(browser: Browser): Promise<BrowserContext> {
+export async function createVerificationContext(
+  browser: Browser,
+  serveFiles?: Map<string, string>
+): Promise<BrowserContext> {
   const context = await browser.newContext({ serviceWorkers: 'block' });
-  await context.route('**/*', route => route.abort());
+  if (serveFiles) {
+    await context.route('**/*', route => {
+      const pathname = new URL(route.request().url()).pathname.replace(/^\//, '');
+      const body = serveFiles.get(pathname);
+      if (body !== undefined) {
+        void route.fulfill({
+          contentType: /\.m?js$/.test(pathname) ? 'text/javascript' : 'text/html',
+          body,
+        });
+        return;
+      }
+      void route.abort();
+    });
+  } else {
+    await context.route('**/*', route => route.abort());
+  }
   // WebSocket traffic does not go through the HTTP route interception: it needs
   // its own handler, otherwise untrusted markup can open a socket to an internal
   // endpoint.

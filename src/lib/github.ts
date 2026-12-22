@@ -3,6 +3,7 @@ import { Octokit } from '@octokit/rest';
 import { decodeHtmlEntities, parseTagAttributes, URI_BASE } from '@/lib/html-attributes';
 import type { ElementContext } from '@/lib/element-ancestors';
 import type { CssContext } from '@/lib/css-context';
+import type { RuntimeScriptFile } from '@/lib/runtime-survival';
 
 const REPOSITORY_ORIGIN = new URL(URI_BASE).origin;
 
@@ -7169,9 +7170,11 @@ export interface RepositoryFixPlan {
    * survival check (`src/lib/runtime-survival.ts`) runs these against the
    * patched element and measures whether the fix survives, so the set is
    * deliberately not filtered by the static predictor: a script the predictor
-   * could not read is exactly the script the measurement must not skip.
+   * could not read is exactly the script the measurement must not skip. Each
+   * carries the path it was collected at, so the check can serve the
+   * repository's own ES modules and an `import` resolves to its file.
    */
-  runtimeScripts: string[];
+  runtimeScripts: RuntimeScriptFile[];
 }
 
 interface RepositoryFixCandidate {
@@ -7208,7 +7211,7 @@ export interface RuntimeSurvivalOutcome {
 
 export type RuntimeSurvivalRunner = (
   input: RuntimeSurvivalInput,
-  scripts: string[]
+  scripts: RuntimeScriptFile[]
 ) => Promise<RuntimeSurvivalOutcome>;
 
 /** Plan repository source changes before the first irreversible GitHub write. */
@@ -7225,9 +7228,10 @@ export async function planRepositoryFixes(
   const appliedFixIds = new Set<string>();
   const refusedFixIds = new Set<string>();
   const reviewFixIds = new Set<string>();
-  // Every runtime script the repository carries, collected as it is inspected
-  // and returned for the runtime survival check to measure against the fix.
-  const allRuntimeScripts: string[] = [];
+  // Every runtime script the repository carries — with the path it was collected
+  // at — returned for the runtime survival check to measure against the fix and,
+  // for an ES module, to serve so its imports resolve.
+  const allRuntimeScripts: RuntimeScriptFile[] = [];
 
   const { applyFixesToFile, fixOccurrenceKey, validateFixCandidate, conflictingRemediationKeys } =
     await import('@/lib/github-pr');
@@ -7431,7 +7435,8 @@ export async function planRepositoryFixes(
     // Every script is collected for the runtime survival check, whatever the
     // static analysis below makes of it: the measurement must not skip a script
     // the predictor could not read, because that is exactly the hole it hides.
-    allRuntimeScripts.push(content);
+    // The path travels with it so the check can serve an ES module's imports.
+    allRuntimeScripts.push({ path: sourcePath, content });
     // Runtime code owns effects the isolated verification browser cannot see.
     if (RUNTIME_STYLE_PATTERN.test(content)) {
       styleProblems.push(`the script ${sourcePath} creates a style at runtime, which the analyser cannot resolve`);
