@@ -1391,6 +1391,7 @@ document.querySelectorAll("img").forEach(function(img){if(img.hasAttribute("alt"
       appliedFixIds: ['v1'],
       refusedFixIds: [],
       reviewFixIds: [],
+      runtimeScripts: [],
     });
 
     expect(mocks.createOrUpdateFileContents).toHaveBeenCalledWith(

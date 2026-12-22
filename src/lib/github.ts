@@ -7163,6 +7163,15 @@ export interface RepositoryFixPlan {
   refusedFixIds: string[];
   /** The ids of the candidates that need a human review (no provable source file). */
   reviewFixIds: string[];
+  /**
+   * Every runtime script of the repository — script files, inline scripts and
+   * event handlers — whatever the static analysis made of them. The runtime
+   * survival check (`src/lib/runtime-survival.ts`) runs these against the
+   * patched element and measures whether the fix survives, so the set is
+   * deliberately not filtered by the static predictor: a script the predictor
+   * could not read is exactly the script the measurement must not skip.
+   */
+  runtimeScripts: string[];
 }
 
 interface RepositoryFixCandidate {
@@ -7172,19 +7181,53 @@ interface RepositoryFixCandidate {
   remediationCode?: string | null;
 }
 
+/**
+ * The runtime survival measurement the create-PR route injects into the plan.
+ *
+ * It runs the repository's own scripts against a patched element in the
+ * sandboxed verification browser and reads back whether the fix survives — the
+ * measurement that replaces the brittle static prediction of "will a script
+ * destroy the fix". `destroyed` refuses the fix; `survived` lets it through;
+ * `unverified` (the measurement could not run) refuses it, so the gate fails
+ * closed. The route supplies this from `verifyRuntimeSurvival`
+ * (`src/lib/runtime-survival.ts`); a caller that does not inject it — the unit
+ * tests — falls back to the static prediction alone, so this module stays free
+ * of any browser dependency.
+ */
+export interface RuntimeSurvivalInput {
+  id: string;
+  ruleId: string;
+  elementHtml: string | null;
+  remediationCode: string | null;
+}
+
+export interface RuntimeSurvivalOutcome {
+  status: 'survived' | 'destroyed' | 'unverified';
+  reason: string;
+}
+
+export type RuntimeSurvivalRunner = (
+  input: RuntimeSurvivalInput,
+  scripts: string[]
+) => Promise<RuntimeSurvivalOutcome>;
+
 /** Plan repository source changes before the first irreversible GitHub write. */
 export async function planRepositoryFixes(
   token: string,
   owner: string,
   repo: string,
   ref: string,
-  violations: RepositoryFixCandidate[]
+  violations: RepositoryFixCandidate[],
+  runtimeSurvival?: RuntimeSurvivalRunner
 ): Promise<RepositoryFixPlan> {
   const octokit = getOctokit(token);
   const fileWrites: RepositoryFixPlan['fileWrites'] = [];
   const appliedFixIds = new Set<string>();
   const refusedFixIds = new Set<string>();
   const reviewFixIds = new Set<string>();
+  // Every runtime script the repository carries, collected as it is inspected
+  // and returned for the runtime survival check to measure against the fix.
+  const allRuntimeScripts: string[] = [];
 
   const { applyFixesToFile, fixOccurrenceKey, validateFixCandidate, conflictingRemediationKeys } =
     await import('@/lib/github-pr');
@@ -7222,6 +7265,7 @@ export async function planRepositoryFixes(
       appliedFixIds: [...appliedFixIds],
       refusedFixIds: [...refusedFixIds],
       reviewFixIds: [...reviewFixIds],
+      runtimeScripts: [...allRuntimeScripts],
     };
   };
 
@@ -7384,6 +7428,10 @@ export async function planRepositoryFixes(
   };
 
   const inspectRuntimeScript = (sourcePath: string, content: string): void => {
+    // Every script is collected for the runtime survival check, whatever the
+    // static analysis below makes of it: the measurement must not skip a script
+    // the predictor could not read, because that is exactly the hole it hides.
+    allRuntimeScripts.push(content);
     // Runtime code owns effects the isolated verification browser cannot see.
     if (RUNTIME_STYLE_PATTERN.test(content)) {
       styleProblems.push(`the script ${sourcePath} creates a style at runtime, which the analyser cannot resolve`);
@@ -7863,6 +7911,32 @@ export async function planRepositoryFixes(
       pendingFixIds.delete(violation.id);
       reviewFixIds.add(violation.id);
       continue;
+    }
+
+    // The runtime survival check — the measurement, not the prediction. The
+    // repository's own scripts are run against the patched element in the
+    // sandboxed browser and its DOM read back: a fix a script destroys is
+    // refused here, before the file is patched, so a hole the static prediction
+    // could not read — a factory, a getter, a bound method, a subclass, an
+    // iteration — can no longer reach the customer repository. The measurement
+    // fails closed: a fix it cannot verify is refused like any other unprovable
+    // candidate. A caller that injected no runner (the unit tests) keeps the
+    // static prediction as the only runtime gate.
+    if (runtimeSurvival) {
+      const survival = await runtimeSurvival(
+        {
+          id: violation.id,
+          ruleId: violation.ruleId,
+          elementHtml: violation.elementHtml ?? null,
+          remediationCode: violation.remediationCode ?? null,
+        },
+        allRuntimeScripts
+      );
+      if (survival.status !== 'survived') {
+        pendingFixIds.delete(violation.id);
+        refusedFixIds.add(violation.id);
+        continue;
+      }
     }
 
     const list = assignments.get(path) ?? [];

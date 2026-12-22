@@ -28,8 +28,10 @@ import {
   MAX_FIXES_PER_PR,
   selectVerifiedFixes,
   verifyFixes,
+  withVerificationBrowser,
   type FixCandidate,
 } from '@/lib/fix-verification';
+import { verifyRuntimeSurvival } from '@/lib/runtime-survival';
 import { checkRateLimit, rateLimits } from '@/lib/rate-limit';
 import { createAuditLogWithRetry } from '@/lib/audit';
 
@@ -276,14 +278,36 @@ export async function POST(request: NextRequest) {
     }
 
     // Prove every repository change before the first irreversible mutation.
+    //
+    // The runtime survival check is the second gate: it runs the repository's
+    // own scripts against each patched element and measures whether the fix
+    // survives, so a script the static prediction could not read can no longer
+    // destroy a fix that reaches the customer repository. One verification
+    // browser is held for the whole planning phase (a slot of the same
+    // concurrency semaphore the snippet verification uses) and handed to the
+    // planner as the runner; a fix the scripts destroy is refused before its
+    // file is patched. When no browser can be taken, the planner runs without
+    // the runner and the static prediction stays the only runtime gate.
     let repositoryPlan: RepositoryFixPlan;
     try {
-      repositoryPlan = await planRepositoryFixes(
-        githubToken,
-        owner,
-        repo,
-        defaultBranch,
-        violationsWithFixes.map(toViolationForPR)
+      repositoryPlan = await withVerificationBrowser(browser =>
+        planRepositoryFixes(
+          githubToken,
+          owner,
+          repo,
+          defaultBranch,
+          violationsWithFixes.map(toViolationForPR),
+          browser
+            ? async (input, scripts) => {
+                try {
+                  return await verifyRuntimeSurvival(browser, input, scripts);
+                } catch (err) {
+                  logger.error({ err }, 'Runtime survival check failed for a candidate fix');
+                  return { status: 'unverified' as const, reason: 'the runtime survival check could not run' };
+                }
+              }
+            : undefined
+        )
       );
     } catch (err) {
       logger.error({ err }, 'Failed to plan repository fixes');
@@ -292,6 +316,7 @@ export async function POST(request: NextRequest) {
         appliedFixIds: [],
         refusedFixIds: [],
         reviewFixIds: [],
+        runtimeScripts: [],
       };
     }
 

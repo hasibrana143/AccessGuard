@@ -58,7 +58,13 @@ vi.mock('@/lib/github', () => ({
 }));
 vi.mock('@/lib/fix-verification', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/fix-verification')>();
-  return { ...actual, verifyFixes: mocks.verifyFixes };
+  return {
+    ...actual,
+    verifyFixes: mocks.verifyFixes,
+    // The route tests exercise the route's flow, not the verification browser:
+    // the planner is mocked and runs without a runner, so no browser is taken.
+    withVerificationBrowser: (<T>(fn: (browser: null) => Promise<T>) => fn(null)) as typeof actual.withVerificationBrowser,
+  };
 });
 
 import { POST } from './route';

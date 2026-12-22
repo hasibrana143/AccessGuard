@@ -38,8 +38,8 @@ export interface RuntimeSurvivalInput {
   ruleId: string;
   /** The element the fix targets, as it was before the fix. */
   elementHtml: string | null;
-  /** The remediation — the patched element. */
-  remediationCode: string;
+  /** The remediation — the patched element. Null or empty is unmeasurable. */
+  remediationCode: string | null;
 }
 
 /** How long the scripts are given to settle after the page loads. */
@@ -92,7 +92,7 @@ export async function verifyRuntimeSurvival(
   const targetId = targetElementId(input.elementHtml);
   const targetTag = targetElementTag(input.elementHtml);
 
-  if (!input.remediationCode.trim()) {
+  if (!input.remediationCode || !input.remediationCode.trim()) {
     return { status: 'unverified', reason: 'the remediation is empty', destroyedAttributes: [] };
   }
 

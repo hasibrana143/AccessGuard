@@ -41,8 +41,15 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: run the scripts, re
   }, 60_000);
 
   afterAll(async () => {
-    await browser?.close().catch(() => {});
-  });
+    // Under a full-suite run the machine is busy and a browser close can be
+    // slow enough to hit the default hook timeout and fail an otherwise green
+    // suite. The close races a short timer so the hook always completes; a
+    // browser that will not close is reaped when the test process exits.
+    await Promise.race([
+      Promise.resolve(browser?.close()).catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, 8_000)),
+    ]);
+  }, 12_000);
 
   const harmful: { id: string; script: string }[] = [
     { id: 'direct-remove', script: "document.querySelector('#target').removeAttribute('alt')" },

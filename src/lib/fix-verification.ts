@@ -761,6 +761,35 @@ async function launchBrowser(): Promise<{ browser: Browser | null; error: string
 }
 
 /**
+ * Run a callback with a verification browser, holding one slot of the global
+ * concurrency semaphore for the whole run.
+ *
+ * The runtime survival check needs a browser for the duration of a repository
+ * plan (it measures every candidate against the repository's scripts), so it
+ * shares the same bounded resource as the snippet verification: at most
+ * MAX_CONCURRENT_VERIFICATIONS browsers run at the same time, whatever the
+ * request load. The callback receives `null` when no browser could be taken or
+ * launched — the caller then falls back to its static decision instead of
+ * failing the whole request.
+ */
+export async function withVerificationBrowser<T>(
+  fn: (browser: Browser | null) => Promise<T>
+): Promise<T> {
+  const slot = await acquireVerificationSlot();
+  if (!slot) return fn(null);
+  try {
+    const { browser } = await launchBrowser();
+    try {
+      return await fn(browser);
+    } finally {
+      await browser?.close().catch(() => {});
+    }
+  } finally {
+    releaseVerificationSlot();
+  }
+}
+
+/**
  * Verify fixes by re-running axe on each patched element.
  * One browser is used for the whole batch and closed afterwards.
  *
