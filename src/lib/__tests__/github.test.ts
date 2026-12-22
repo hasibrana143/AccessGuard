@@ -1358,6 +1358,101 @@ document.querySelectorAll("img").forEach(function(img){if(img.hasAttribute("alt"
     expect(mocks.createOrUpdateFileContents).not.toHaveBeenCalled();
   });
 
+  // The runtime survival check is the second gate: the planner calls the
+  // injected runner for every candidate that passes the static analysis, and a
+  // fix the measurement does not clear is refused before its file is patched.
+  it('calls the runtime survival runner and refuses a fix it measures as destroyed', async () => {
+    tree(['index.html']);
+    fileContent('index.html', '<html><body><img id="target" src="x"></body></html>');
+    const runner = vi.fn(async () => ({ status: 'destroyed' as const, reason: 'a script removed the alt' }));
+
+    const plan = await planRepositoryFixes(
+      'token',
+      'owner',
+      'repo',
+      'main',
+      [
+        {
+          id: 'v1',
+          ruleId: 'image-alt',
+          elementHtml: '<img id="target" src="x">',
+          remediationCode: '<img id="target" src="x" alt="Photo">',
+        },
+      ],
+      runner
+    );
+
+    expect(runner).toHaveBeenCalled();
+    expect(plan.refusedFixIds).toEqual(['v1']);
+    expect(plan.appliedFixIds).toEqual([]);
+    expect(plan.fileWrites).toEqual([]);
+  });
+
+  it('applies a fix the runtime survival runner measures as surviving', async () => {
+    tree(['index.html']);
+    fileContent('index.html', '<html><body><img id="target" src="x"></body></html>');
+
+    const plan = await planRepositoryFixes(
+      'token',
+      'owner',
+      'repo',
+      'main',
+      [
+        {
+          id: 'v1',
+          ruleId: 'image-alt',
+          elementHtml: '<img id="target" src="x">',
+          remediationCode: '<img id="target" src="x" alt="Photo">',
+        },
+      ],
+      async () => ({ status: 'survived' as const, reason: 'the fix holds' })
+    );
+
+    expect(plan.appliedFixIds).toEqual(['v1']);
+    expect(plan.refusedFixIds).toEqual([]);
+  });
+
+  it('refuses a fix the runtime survival runner could not verify, failing closed', async () => {
+    tree(['index.html']);
+    fileContent('index.html', '<html><body><img id="target" src="x"></body></html>');
+
+    const plan = await planRepositoryFixes(
+      'token',
+      'owner',
+      'repo',
+      'main',
+      [
+        {
+          id: 'v1',
+          ruleId: 'image-alt',
+          elementHtml: '<img id="target" src="x">',
+          remediationCode: '<img id="target" src="x" alt="Photo">',
+        },
+      ],
+      async () => ({ status: 'unverified' as const, reason: 'the target could not be identified' })
+    );
+
+    expect(plan.refusedFixIds).toEqual(['v1']);
+    expect(plan.appliedFixIds).toEqual([]);
+  });
+
+  it('applies a fix when no runtime survival runner is injected (static prediction only)', async () => {
+    tree(['index.html']);
+    fileContent('index.html', '<html><body><img id="target" src="x"></body></html>');
+
+    const plan = await planRepositoryFixes('token', 'owner', 'repo', 'main', [
+      {
+        id: 'v1',
+        ruleId: 'image-alt',
+        elementHtml: '<img id="target" src="x">',
+        remediationCode: '<img id="target" src="x" alt="Photo">',
+      },
+    ]);
+
+    expect(plan.appliedFixIds).toEqual(['v1']);
+    expect(plan.refusedFixIds).toEqual([]);
+  });
+
   it('reports a candidate with no provable source file for review', async () => {
     tree(['index.html']);
     fileContent('index.html', '<html><body><p>No image here</p></body></html>');
