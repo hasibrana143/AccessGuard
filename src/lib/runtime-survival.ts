@@ -15,7 +15,7 @@
 // This is measure-don't-predict. The static writer (`src/lib/github.ts`) stays
 // as the fast first line; this gate is the authority for what survives it.
 
-import type { Browser } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import {
   buildVerificationDocument,
   createVerificationContext,
@@ -53,6 +53,27 @@ export interface RuntimeSurvivalInput {
 export interface RuntimeScriptFile {
   path: string;
   content: string;
+}
+
+/**
+ * The repository's real page for the full-page reproduction (structural fix
+ * phase 2): the file the fix lands in, with the fix applied, plus the
+ * repository's files the check may serve so the page's own `<script>` tags —
+ * inline, classic, `type="module"`, and linked `src` — load and run the way the
+ * customer's browser runs them. Rendering the real page, not a fragment, is what
+ * closes the four fail-open edges the twenty-eighth review measured: a module is
+ * a module the page loads (correct form), its imports resolve against the page's
+ * own URLs, the settle waits for the graph, and a mutation sees the real page
+ * context.
+ */
+export interface RuntimeSurvivalPage {
+  /** The repository path of the page file (e.g. `index.html`). */
+  path: string;
+  /** The page's content with the fix applied. */
+  content: string;
+  /** The repository files the check may serve, by path — the linked scripts and
+   *  module graph the page loads. Everything not named is still aborted. */
+  files: Map<string, string>;
 }
 
 /**
@@ -133,6 +154,178 @@ function moduleFileMap(remediationCode: string, scripts: RuntimeScriptFile[]): M
 }
 
 /**
+ * The fix's effect, computed from the input alone: the attributes and text the
+ * remediation establishes on the patched element over the original. The
+ * full-page path reads this back after the page's own scripts have run — the
+ * scripts execute during the page load, so there is no "before scripts" snapshot
+ * to take; the expected values come from the remediation, not the browser.
+ */
+function fixEffectFromInput(input: RuntimeSurvivalInput): {
+  attrs: Map<string, string>;
+  text: string | null;
+} {
+  const original = input.elementHtml
+    ? attributeMap(parseHtmlTags(input.elementHtml)[0]?.attributes ?? [])
+    : new Map<string, string>();
+  const patched = input.remediationCode
+    ? attributeMap(parseHtmlTags(input.remediationCode)[0]?.attributes ?? [])
+    : new Map<string, string>();
+  const originalText = normalizeText(visibleTextContent(input.elementHtml ?? ''));
+  const patchedText = normalizeText(visibleTextContent(input.remediationCode ?? ''));
+  return {
+    attrs: fixEffect(original, patched),
+    text: patchedText !== originalText ? patchedText : null,
+  };
+}
+
+/** The patched element's live attributes and text, by id then by kind. */
+async function readTargetElement(
+  page: Page,
+  id: string | null,
+  tag: string | null
+): Promise<{ found: boolean; attrs: Map<string, string>; text: string }> {
+  const result = await page.evaluate(
+    ({ id, tag }: { id: string | null; tag: string | null }) => {
+      const elements = Array.from(document.body.querySelectorAll('*')).filter(
+        element => !['META', 'LINK', 'STYLE', 'SCRIPT', 'TITLE'].includes(element.tagName)
+      );
+      const topLevel = elements.filter(
+        element => !elements.some(other => other !== element && other.contains(element))
+      );
+      let target: Element | null = null;
+      if (id) {
+        target = document.getElementById(id);
+      } else {
+        const sameKind = tag
+          ? topLevel.filter(element => element.tagName.toLowerCase() === tag)
+          : topLevel;
+        target = sameKind.length === 1 ? (sameKind[0] ?? null) : null;
+      }
+      if (!target) return { found: false, attributes: {} as Record<string, string>, text: '' };
+      const attributes: Record<string, string> = {};
+      for (const attribute of Array.from(target.attributes)) {
+        attributes[attribute.name.toLowerCase()] = attribute.value;
+      }
+      return { found: true, attributes, text: target.textContent ?? '' };
+    },
+    { id, tag }
+  );
+  return { found: result.found, attrs: new Map(Object.entries(result.attributes)), text: result.text };
+}
+
+/**
+ * The full-page reproduction: render the repository's real page (the file the fix
+ * lands in, with the fix applied) from the in-sandbox origin, serve the
+ * repository's files so the page's own scripts load, let the browser run them the
+ * way it runs the customer's page, and read back whether the fix survives. The
+ * page's scripts — inline, classic, module, linked — execute on load, so a
+ * mutation lands in the real page context and a deferred module mutation is
+ * waited for (network idle + a bounded drain) before the read-back.
+ */
+async function verifyFullPage(
+  browser: Browser,
+  input: RuntimeSurvivalInput,
+  page: RuntimeSurvivalPage,
+  targetId: string | null,
+  targetTag: string | null,
+  settleMs: number
+): Promise<RuntimeSurvivalVerdict> {
+  const expected = fixEffectFromInput(input);
+  const pagePath = page.path.replace(/^\/+/, '');
+  const fileMap = new Map(page.files);
+  // The page under test carries the module CSP so the page's own-origin module
+  // imports load; the sandbox still aborts every request the map does not serve.
+  fileMap.set(pagePath, buildVerificationDocument(page.content, true));
+
+  const context = await createVerificationContext(browser, fileMap);
+  try {
+    const obj = await context.newPage();
+    obj.setDefaultTimeout(15_000);
+    await obj.goto(VERIFICATION_BASE_URL + pagePath, { waitUntil: 'load' });
+    // Wait for the script graph: network idle drains the module fetches, then a
+    // bounded drain lets a deferred mutation land before the read-back (SR28-H1).
+    await obj.waitForLoadState('networkidle').catch(() => {});
+    await obj.evaluate(
+      (cap: number) =>
+        new Promise(resolve => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            resolve(undefined);
+          };
+          setTimeout(finish, cap);
+        }),
+      settleMs
+    );
+
+    const readBack = await readTargetElement(obj, targetId, targetTag);
+    if (!readBack.found) {
+      // With an id the lookup is exact, so a missing element means a script
+      // removed it. Without one the kind heuristic is ambiguous in a full page
+      // (many elements of the same kind), so "missing" is not evidence — fail
+      // closed rather than accuse the fix of being destroyed.
+      if (targetId) {
+        return {
+          status: 'destroyed',
+          reason: 'a repository script removed the patched element',
+          destroyedAttributes: Array.from(expected.attrs.keys()),
+        };
+      }
+      return {
+        status: 'unverified',
+        reason: 'the patched element could not be identified in the full page',
+        destroyedAttributes: [],
+      };
+    }
+
+    const destroyed: string[] = [];
+    for (const [name, value] of expected.attrs) {
+      if (readBack.attrs.get(name) !== value) destroyed.push(name);
+    }
+    const textDestroyed = expected.text !== null && normalizeText(readBack.text) !== expected.text;
+
+    if (destroyed.length > 0 || textDestroyed) {
+      const what = [
+        destroyed.length > 0 ? `attribute(s) ${destroyed.join(', ')}` : '',
+        textDestroyed ? 'the text the fix establishes' : '',
+      ]
+        .filter(part => part !== '')
+        .join(' and ');
+      return {
+        status: 'destroyed',
+        reason: `a repository script changed the fix's own ${what}`,
+        destroyedAttributes: destroyed,
+      };
+    }
+
+    if (expected.attrs.size === 0 && expected.text === null) {
+      return {
+        status: 'survived',
+        reason: 'the fix establishes no measurable difference',
+        destroyedAttributes: [],
+      };
+    }
+
+    return {
+      status: 'survived',
+      reason: "the fix survives the repository's page and its scripts",
+      destroyedAttributes: [],
+    };
+  } catch (error) {
+    return {
+      status: 'unverified',
+      reason: `the runtime survival check could not run: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      destroyedAttributes: [],
+    };
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+/**
  * Run the repository's scripts against the patched element and read back whether
  * the fix survives.
  *
@@ -147,13 +340,23 @@ export async function verifyRuntimeSurvival(
   browser: Browser,
   input: RuntimeSurvivalInput,
   scripts: RuntimeScriptFile[],
-  settleMs: number = DEFAULT_SETTLE_MS
+  settleMs: number = DEFAULT_SETTLE_MS,
+  page?: RuntimeSurvivalPage
 ): Promise<RuntimeSurvivalVerdict> {
   const targetId = targetElementId(input.elementHtml);
   const targetTag = targetElementTag(input.elementHtml);
 
   if (!input.remediationCode || !input.remediationCode.trim()) {
     return { status: 'unverified', reason: 'the remediation is empty', destroyedAttributes: [] };
+  }
+
+  // Full-page reproduction (structural fix phase 2): when the planner hands the
+  // page the fix lands in, measure against the real page — its own scripts run
+  // the way the customer's browser runs them. This replaces the synthetic-target
+  // module path, whose four edges (settle race, import resolution, injection
+  // form, fidelity) the twenty-eighth review measured as fail-open.
+  if (page) {
+    return verifyFullPage(browser, input, page, targetId, targetTag, settleMs);
   }
 
   // The original element's attributes, to diff the patched element against.

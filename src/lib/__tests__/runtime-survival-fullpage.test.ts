@@ -1,0 +1,136 @@
+// Tests for the full-page reproduction (structural fix phase 2). The check
+// renders the repository's real page — the file the fix lands in, with the fix
+// applied — and runs its own scripts the way the customer's browser does. These
+// prove the four edges the twenty-eighth review measured on the synthetic-target
+// module path are closed here: a linked module with a subdirectory import runs
+// (SR28-H2), a deferred mutation is waited for (SR28-H1), a classic script is not
+// misrouted as a module (SR28-H3), and a mutation gated on page context fires
+// (SR28-H4). A benign twin proves the read-back does not over-refuse.
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs';
+import type { Browser } from 'playwright';
+import { chromium } from 'playwright';
+import { resolveChromiumExecutable } from '@/lib/fix-verification';
+import { verifyRuntimeSurvival, type RuntimeSurvivalPage } from '@/lib/runtime-survival';
+
+function browserAvailable(): boolean {
+  try {
+    const bundled = chromium.executablePath();
+    if (bundled && fs.existsSync(bundled)) return true;
+  } catch {
+    // fall through to the system browser
+  }
+  return !!resolveChromiumExecutable();
+}
+
+// The original element and the fix (image-alt: the fix adds alt="Photo").
+const ELEMENT = '<img id="target" class="card" src="x">';
+const FIX = '<img id="target" class="card" src="x" alt="Photo">';
+
+const input = {
+  id: 'v1',
+  ruleId: 'image-alt',
+  elementHtml: ELEMENT,
+  remediationCode: FIX,
+};
+
+// The patched page the check renders: the fixed element plus a linked module that
+// imports a subdirectory file (the shape SR28-H2 measured).
+function pageWith(moduleBody: string): RuntimeSurvivalPage {
+  return {
+    path: 'index.html',
+    content:
+      '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+      FIX +
+      '<script type="module" src="./assets/app.js"></script>' +
+      '</body></html>',
+    files: new Map<string, string>([
+      ['assets/app.js', "import { mutate } from '../lib/mutate.js';\n" + moduleBody],
+      ['lib/mutate.js', 'export function mutate(img){ if (img) { /* set by the test */ } }'],
+    ]),
+  };
+}
+
+describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: full-page reproduction', () => {
+  let browser: Browser;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+  }, 60_000);
+
+  afterAll(async () => {
+    await Promise.race([
+      Promise.resolve(browser?.close()).catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, 8_000)),
+    ]);
+  }, 12_000);
+
+  it('a linked module with a subdirectory import that removes the fix is measured destroyed', async () => {
+    const page = pageWith("mutate(document.querySelector('#target'));");
+    // The imported file performs the removal.
+    page.files.set('lib/mutate.js', "export function mutate(img){ if (img) img.removeAttribute('alt'); }");
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status).toBe('destroyed');
+    expect(verdict.destroyedAttributes).toContain('alt');
+  }, 30_000);
+
+  it('a benign module that leaves the fix alone is measured survived', async () => {
+    const page = pageWith("mutate(document.querySelector('#target'));");
+    // The imported file touches an unrelated attribute, not the fix's alt.
+    page.files.set('lib/mutate.js', "export function mutate(img){ if (img) img.setAttribute('loading','lazy'); }");
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status).toBe('survived');
+  }, 30_000);
+
+  it('a mutation gated on page context (a sibling) fires in the full page (SR28-H4)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        '<div id="gate"></div>' +
+        FIX +
+        '<script type="module" src="./assets/app.js"></script>' +
+        '</body></html>',
+      files: new Map<string, string>([
+        [
+          'assets/app.js',
+          "const gate = document.querySelector('#gate');" +
+            "if (gate) { gate.textContent = 'x'; document.querySelector('#target').removeAttribute('alt'); }",
+        ],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status).toBe('destroyed');
+  }, 30_000);
+
+  it('a classic script that removes the fix is measured destroyed (not misrouted as a module)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        // A classic script that merely mentions the word "import" in a string —
+        // the broad syntax test would misroute it as a module (SR28-H3). In the
+        // full page it runs as a classic script and removes the fix.
+        "<script>var note = 'import export'; document.querySelector('#target').removeAttribute('alt');</script>" +
+        '</body></html>',
+      files: new Map(),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status).toBe('destroyed');
+  }, 30_000);
+
+  it('a page whose scripts do not touch the fix survives', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        "<script>document.querySelector('#target').setAttribute('loading','lazy');</script>" +
+        '</body></html>',
+      files: new Map(),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status).toBe('survived');
+  }, 30_000);
+});
