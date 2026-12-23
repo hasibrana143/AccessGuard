@@ -133,4 +133,39 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: full-page reproduct
     const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
     expect(verdict.status).toBe('survived');
   }, 30_000);
+
+  // The SR27-H1 module pins (p13 static-import, p15 dynamic-import) re-aimed at
+  // the page: the synthetic-target module path's settle did not wait for a module
+  // to evaluate (SR28-H1), so those pins were flaky under load. The full page's
+  // settle (network idle + a bounded drain) waits for the module graph, so the
+  // module runs and the read-back sees the loss — deterministically.
+  const MODULE_DESTROY = "export function destroy(img){ img.removeAttribute('alt'); }";
+
+  it('destroys the fix via a static-import module in the page (SR27-H1 p13)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module">import { destroy } from "./mod.js"; destroy(document.querySelector("#target"));</script>' +
+        '</body></html>',
+      files: new Map([['mod.js', MODULE_DESTROY]]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
+
+  it('destroys the fix via a dynamic-import module in the page (SR27-H1 p15)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module">import("./mod.js").then(function(m){ m.destroy(document.querySelector("#target")); });</script>' +
+        '</body></html>',
+      files: new Map([['mod.js', MODULE_DESTROY]]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
 });
