@@ -317,7 +317,7 @@ export async function POST(request: NextRequest) {
           repo,
           defaultBranch,
           violationsWithFixes.map(toViolationForPR),
-          async (input, scripts) => {
+          async (input, scripts, page) => {
             if (!browser) {
               return scripts.length > 0
                 ? ({
@@ -337,7 +337,11 @@ export async function POST(request: NextRequest) {
               };
             }
             try {
-              return await verifyRuntimeSurvival(browser, input, scripts);
+              // The page (when the planner supplied it) turns this into the
+              // full-page reproduction: the check renders the repository's real
+              // page with the fix applied and runs its own scripts. Without a
+              // page it keeps the synthetic-target measurement.
+              return await verifyRuntimeSurvival(browser, input, scripts, undefined, page);
             } catch (err) {
               logger.error({ err }, 'Runtime survival check failed for a candidate fix');
               return { status: 'unverified' as const, reason: 'the runtime survival check could not run' };

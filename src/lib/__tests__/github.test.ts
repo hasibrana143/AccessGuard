@@ -48,6 +48,7 @@ import {
   getPullRequestStatus,
   getMultiplePRStatuses,
 } from '@/lib/github';
+import type { RuntimeSurvivalRunner } from '@/lib/github';
 
 function tree(paths: string[]) {
   mocks.getTree.mockResolvedValue({
@@ -1434,6 +1435,82 @@ document.querySelectorAll("img").forEach(function(img){if(img.hasAttribute("alt"
 
     expect(plan.refusedFixIds).toEqual(['v1']);
     expect(plan.appliedFixIds).toEqual([]);
+  });
+
+  it('hands the runner the full page when the fix lands in an HTML document', async () => {
+    tree(['index.html', 'assets/app.js']);
+    fileContent('index.html', '<html><body><img id="target" src="x"></body></html>');
+    fileContent('assets/app.js', 'console.log("hi");');
+    const runner = vi.fn(
+      async (..._args: Parameters<RuntimeSurvivalRunner>) => ({
+        status: 'survived' as const,
+        reason: 'the fix holds',
+      })
+    );
+
+    const plan = await planRepositoryFixes(
+      'token',
+      'owner',
+      'repo',
+      'main',
+      [
+        {
+          id: 'v1',
+          ruleId: 'image-alt',
+          elementHtml: '<img id="target" src="x">',
+          remediationCode: '<img id="target" src="x" alt="Photo">',
+        },
+      ],
+      runner
+    );
+
+    expect(plan.appliedFixIds).toEqual(['v1']);
+    // The runner received the page: the HTML file with the fix applied, plus the
+    // repository files its scripts load (the full-page reproduction's inputs).
+    const page = runner.mock.calls[0]?.[2];
+    expect(page).toBeDefined();
+    expect(page?.path).toBe('index.html');
+    expect(page?.content).toContain('alt="Photo"');
+    expect(page?.files).toBeInstanceOf(Map);
+    expect(page?.files.get('index.html')).toContain('<img id="target"');
+    expect(page?.files.get('assets/app.js')).toBe('console.log("hi");');
+  });
+
+  it('hands the runner no page when the fix lands in a non-HTML source file', async () => {
+    tree(['app.js']);
+    // A JSX/JS source file is not a renderable HTML document: the check keeps the
+    // synthetic-target measurement for it, so no page is supplied.
+    fileContent(
+      'app.js',
+      'const el = <img id="target" src="x" />;\nexport default el;'
+    );
+    const runner = vi.fn(
+      async (..._args: Parameters<RuntimeSurvivalRunner>) => ({
+        status: 'survived' as const,
+        reason: 'the fix holds',
+      })
+    );
+
+    await planRepositoryFixes(
+      'token',
+      'owner',
+      'repo',
+      'main',
+      [
+        {
+          id: 'v1',
+          ruleId: 'image-alt',
+          elementHtml: '<img id="target" src="x">',
+          remediationCode: '<img id="target" src="x" alt="Photo">',
+        },
+      ],
+      runner
+    );
+
+    // The runner was consulted, but with no page (the third argument is absent).
+    if (runner.mock.calls.length > 0) {
+      expect(runner.mock.calls[0]?.[2]).toBeUndefined();
+    }
   });
 
   it('applies a fix when no runtime survival runner is injected (static prediction only)', async () => {

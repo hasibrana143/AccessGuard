@@ -7209,9 +7209,32 @@ export interface RuntimeSurvivalOutcome {
   reason: string;
 }
 
+/**
+ * The repository's real page for the full-page reproduction (structural fix
+ * phase 2): the file the fix lands in, with the fix applied, plus the repository
+ * files the check may serve so the page's own `<script>` tags — inline, classic,
+ * `type="module"`, and linked `src` — load and run the way the customer's browser
+ * runs them. Rendering the real page, not a fragment, is what closes the four
+ * fail-open edges the twenty-eighth review measured on the synthetic-target
+ * module path. This is a plain data structure — the planner stays free of any
+ * browser dependency; the route turns it into a browser measurement.
+ */
+export interface RuntimeSurvivalPageContext {
+  /** The repository path of the page file (e.g. `index.html`). */
+  path: string;
+  /** The page's content with the fix applied. */
+  content: string;
+  /**
+   * The repository files the check may serve, by path — the page's linked
+   * scripts and their module graph. Everything not named is still aborted.
+   */
+  files: Map<string, string>;
+}
+
 export type RuntimeSurvivalRunner = (
   input: RuntimeSurvivalInput,
-  scripts: RuntimeScriptFile[]
+  scripts: RuntimeScriptFile[],
+  page?: RuntimeSurvivalPageContext
 ) => Promise<RuntimeSurvivalOutcome>;
 
 /** Plan repository source changes before the first irreversible GitHub write. */
@@ -7928,6 +7951,22 @@ export async function planRepositoryFixes(
     // candidate. A caller that injected no runner (the unit tests) keeps the
     // static prediction as the only runtime gate.
     if (runtimeSurvival) {
+      // The full-page reproduction (structural fix phase 2): when the fix lands
+      // in an HTML document, hand the check the real page — the file with the fix
+      // applied, plus the repository files its scripts load — so a module is
+      // measured the way the customer's browser runs it. The patched content is
+      // produced with the same trusted AST patcher the write uses, for this one
+      // candidate. A file that is not a renderable HTML document (a component or
+      // script source) has no page to render, so it keeps the synthetic-target
+      // measurement; a candidate whose single-fix patch does not apply cleanly has
+      // no page either, for the same reason.
+      let page: RuntimeSurvivalPageContext | undefined;
+      if (/\.(html|htm)$/i.test(path)) {
+        const patched = applyFixesToFile(original, [violation], path);
+        if (patched.fixesApplied === 1) {
+          page = { path, content: patched.content, files: new Map(contentCache) };
+        }
+      }
       const survival = await runtimeSurvival(
         {
           id: violation.id,
@@ -7935,7 +7974,8 @@ export async function planRepositoryFixes(
           elementHtml: violation.elementHtml ?? null,
           remediationCode: violation.remediationCode ?? null,
         },
-        allRuntimeScripts
+        allRuntimeScripts,
+        page
       );
       if (survival.status !== 'survived') {
         pendingFixIds.delete(violation.id);
