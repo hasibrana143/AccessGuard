@@ -306,6 +306,30 @@ async function verifyFullPage(
           );
         };
       }
+      // SR29-H4 (interval family): count the recurring timers that have not fired
+      // even once. An interval whose first tick is past the settle window is
+      // unlanded work — it may mutate the fix after the read-back — so the check
+      // fails closed on it. An interval that has fired at least once has had its
+      // near-term behaviour observed (a mutation it landed is in the read-back).
+      w.__agUnfiredIntervals = 0;
+      if (w.setInterval) {
+        const nativeSetInterval = w.setInterval;
+        w.setInterval = function (handler: any, ...rest: any[]) {
+          w.__agUnfiredIntervals += 1;
+          if (typeof handler !== 'function') {
+            // A string callback cannot be wrapped; leave it unfired (fail closed).
+            return nativeSetInterval(handler, ...rest);
+          }
+          let fired = false;
+          return nativeSetInterval(function (this: any, ...args: any[]) {
+            if (!fired) {
+              fired = true;
+              w.__agUnfiredIntervals -= 1;
+            }
+            return handler.apply(this, args);
+          }, ...rest);
+        };
+      }
     });
     await obj.goto(VERIFICATION_BASE_URL + pagePath, { waitUntil: 'load' });
     // Wait for the script graph: network idle drains the module fetches, then a
@@ -430,9 +454,11 @@ async function measurementDivergence(obj: Page, audit: VerificationAudit): Promi
   if (abortedSameOrigin) {
     return 'the page tried to load a script the sandbox could not serve, so the script graph did not run to completion';
   }
-  const pending = await obj.evaluate(() => (window as any).__agPendingOneShots ?? 0);
+  const pending = await obj.evaluate(
+    () => ((window as any).__agPendingOneShots ?? 0) + ((window as any).__agUnfiredIntervals ?? 0)
+  );
   if (pending > 0) {
-    return 'the page still has a scheduled callback pending at the read-back, so a deferred mutation may not have landed';
+    return 'the page still has a scheduled callback or an interval that has not fired at the read-back, so a deferred mutation may not have landed';
   }
   return null;
 }

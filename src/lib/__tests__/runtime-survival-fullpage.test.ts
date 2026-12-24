@@ -271,7 +271,45 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: full-page reproduct
       ]),
     };
     const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
-    expect(verdict.status, `expected unverified, got ${verdict.status} (${verdict.reason})`).toBe('unverified');
+    // The security property is "not survived": the deferred mutation is either
+    // still pending at the read-back (`unverified`, the settle window shorter than
+    // 2500 ms) or it landed during a slow settle and the read-back sees the loss
+    // (`destroyed`). Both refuse the fix; only `survived` would be the hole.
+    expect(verdict.status, `expected not survived, got ${verdict.status} (${verdict.reason})`).not.toBe('survived');
+  }, 30_000);
+
+  it('fails closed when a recurring interval has not fired at the read-back (SR29-H4 interval family)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module">import { arm } from "./lib/mut.js"; arm(document.querySelector("#target"));</script>' +
+        '</body></html>',
+      files: new Map([
+        ['lib/mut.js', 'export function arm(img){ setInterval(function(){ img.removeAttribute("alt"); }, 5000); }'],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    // The interval's first tick (5000 ms) is past the settle window, so it has not
+    // fired at the read-back: unlanded work, fail closed (not `survived`).
+    expect(verdict.status, `expected not survived, got ${verdict.status} (${verdict.reason})`).not.toBe('survived');
+  }, 30_000);
+
+  it('keeps the fix for a benign interval that fires inside the settle window (SR29-H4 interval twin)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module">import { arm } from "./lib/mut.js"; arm(document.querySelector("#target"));</script>' +
+        '</body></html>',
+      files: new Map([
+        ['lib/mut.js', 'export function arm(img){ setInterval(function(){ img.setAttribute("loading","lazy"); }, 150); }'],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
   }, 30_000);
 
   it('keeps the fix when a deferred mutation lands inside the settle window and is benign (SR29-H4 twin)', async () => {
