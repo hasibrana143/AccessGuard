@@ -215,6 +215,77 @@ async function readTargetElement(
 }
 
 /**
+ * The pending-callback proxy (SR29-H4, SR30-M1). Installed in the page before its
+ * scripts run (the full page via `addInitScript`, the synthetic path via
+ * `evaluate`), it wraps the one-shot scheduling APIs (`setTimeout`,
+ * `requestAnimationFrame`, `requestIdleCallback`) and `setInterval`, counting the
+ * callbacks still pending and the intervals that have not fired even once. A
+ * mutation deferred past the settle window has not landed at the read-back; a
+ * pending callback or an unfired interval is unlanded work, so before reporting
+ * `survived` the check fails closed (`measurementDivergence`). A string callback
+ * cannot be wrapped, so it is left pending / unfired — the measurement fails
+ * closed rather than miss a deferred mutation spelled as a string. The function is
+ * self-contained (it reads only `window`) so the browser serialises it cleanly.
+ */
+function pendingCallbackProxy(): void {
+  const w = window as any;
+  w.__agPendingOneShots = 0;
+  const nativeSetTimeout = w.setTimeout;
+  w.setTimeout = function (handler: any, ...rest: any[]) {
+    w.__agPendingOneShots += 1;
+    if (typeof handler !== 'function') {
+      return nativeSetTimeout(handler, ...rest);
+    }
+    return nativeSetTimeout(function (this: any, ...args: any[]) {
+      w.__agPendingOneShots -= 1;
+      return handler.apply(this, args);
+    }, ...rest);
+  };
+  if (w.requestAnimationFrame) {
+    const nativeRaf = w.requestAnimationFrame;
+    w.requestAnimationFrame = function (callback: any) {
+      w.__agPendingOneShots += 1;
+      return nativeRaf.call(w, function (this: any, time: number) {
+        w.__agPendingOneShots -= 1;
+        return callback.call(this, time);
+      });
+    };
+  }
+  if (w.requestIdleCallback) {
+    const nativeRic = w.requestIdleCallback;
+    w.requestIdleCallback = function (callback: any, options?: any) {
+      w.__agPendingOneShots += 1;
+      return nativeRic.call(
+        w,
+        function (this: any, ...args: any[]) {
+          w.__agPendingOneShots -= 1;
+          return callback.apply(this, args);
+        },
+        options
+      );
+    };
+  }
+  w.__agUnfiredIntervals = 0;
+  if (w.setInterval) {
+    const nativeSetInterval = w.setInterval;
+    w.setInterval = function (handler: any, ...rest: any[]) {
+      w.__agUnfiredIntervals += 1;
+      if (typeof handler !== 'function') {
+        return nativeSetInterval(handler, ...rest);
+      }
+      let fired = false;
+      return nativeSetInterval(function (this: any, ...args: any[]) {
+        if (!fired) {
+          fired = true;
+          w.__agUnfiredIntervals -= 1;
+        }
+        return handler.apply(this, args);
+      }, ...rest);
+    };
+  }
+}
+
+/**
  * The full-page reproduction: render the repository's real page (the file the fix
  * lands in, with the fix applied) from the in-sandbox origin, serve the
  * repository's files so the page's own scripts load, let the browser run them the
@@ -239,8 +310,10 @@ async function verifyFullPage(
   // through a base-relative URL resolves to a different path here than there, so
   // it may not run in the probe although it runs at the customer, and the read-back
   // would see an untouched fix and report `survived`. The measurement cannot
-  // faithfully reproduce a page that declares a <base>, so it fails closed.
-  if (/<base[\s>]/i.test(page.content)) {
+  // faithfully reproduce a page that declares a <base>, so it fails closed. The
+  // character class matches the static predictor's (`[\s/>]`): the HTML tokenizer
+  // also treats `<base` followed by `/` as a base element (SR30-L1).
+  if (/<base[\s/>]/i.test(page.content)) {
     return {
       status: 'unverified',
       reason: 'the page declares a <base>, whose URL resolution the sandbox cannot faithfully reproduce',
@@ -261,76 +334,10 @@ async function verifyFullPage(
   try {
     const obj = await context.newPage();
     obj.setDefaultTimeout(15_000);
-    // SR29-H4: count the page's pending one-shot callbacks (setTimeout,
-    // requestAnimationFrame, requestIdleCallback). A mutation deferred past the
-    // settle window has not landed at the read-back; a pending callback is
-    // unlanded work, so before reporting `survived` the check fails closed.
-    await obj.addInitScript(() => {
-      const w = window as any;
-      w.__agPendingOneShots = 0;
-      const nativeSetTimeout = w.setTimeout;
-      w.setTimeout = function (handler: any, ...rest: any[]) {
-        w.__agPendingOneShots += 1;
-        if (typeof handler !== 'function') {
-          // A string callback cannot be wrapped; leave it pending (it is never
-          // decremented) so the measurement fails closed rather than miss a
-          // deferred mutation spelled as a string.
-          return nativeSetTimeout(handler, ...rest);
-        }
-        return nativeSetTimeout(function (this: any, ...args: any[]) {
-          w.__agPendingOneShots -= 1;
-          return handler.apply(this, args);
-        }, ...rest);
-      };
-      if (w.requestAnimationFrame) {
-        const nativeRaf = w.requestAnimationFrame;
-        w.requestAnimationFrame = function (callback: any) {
-          w.__agPendingOneShots += 1;
-          return nativeRaf.call(w, function (this: any, time: number) {
-            w.__agPendingOneShots -= 1;
-            return callback.call(this, time);
-          });
-        };
-      }
-      if (w.requestIdleCallback) {
-        const nativeRic = w.requestIdleCallback;
-        w.requestIdleCallback = function (callback: any, options?: any) {
-          w.__agPendingOneShots += 1;
-          return nativeRic.call(
-            w,
-            function (this: any, ...args: any[]) {
-              w.__agPendingOneShots -= 1;
-              return callback.apply(this, args);
-            },
-            options
-          );
-        };
-      }
-      // SR29-H4 (interval family): count the recurring timers that have not fired
-      // even once. An interval whose first tick is past the settle window is
-      // unlanded work — it may mutate the fix after the read-back — so the check
-      // fails closed on it. An interval that has fired at least once has had its
-      // near-term behaviour observed (a mutation it landed is in the read-back).
-      w.__agUnfiredIntervals = 0;
-      if (w.setInterval) {
-        const nativeSetInterval = w.setInterval;
-        w.setInterval = function (handler: any, ...rest: any[]) {
-          w.__agUnfiredIntervals += 1;
-          if (typeof handler !== 'function') {
-            // A string callback cannot be wrapped; leave it unfired (fail closed).
-            return nativeSetInterval(handler, ...rest);
-          }
-          let fired = false;
-          return nativeSetInterval(function (this: any, ...args: any[]) {
-            if (!fired) {
-              fired = true;
-              w.__agUnfiredIntervals -= 1;
-            }
-            return handler.apply(this, args);
-          }, ...rest);
-        };
-      }
-    });
+    // SR29-H4 / SR30-M1: install the pending-callback proxy before the page's own
+    // scripts run, so a mutation deferred past the settle window is unlanded work
+    // and the check fails closed instead of reporting `survived`.
+    await obj.addInitScript(pendingCallbackProxy);
     await obj.goto(VERIFICATION_BASE_URL + pagePath, { waitUntil: 'load' });
     // Wait for the script graph: network idle drains the module fetches, then a
     // bounded drain lets a deferred mutation land before the read-back (SR28-H1).
@@ -437,7 +444,12 @@ async function verifyFullPage(
  *   browser runs it;
  * - a **one-shot callback still pending at the read-back** — a mutation deferred
  *   past the settle window (a `setTimeout` of any larger delay) has not landed, so
- *   the read-back of an untouched fix is not evidence of survival.
+ *   the read-back of an untouched fix is not evidence of survival;
+ * - an **animation or transition still running at the read-back** (SR30-M2) — its
+ *   `animationend` / `transitionend` (or a Web-Animations `onfinish`) has not fired,
+ *   so a mutation deferred through that event has not landed. A finite animation
+ *   ending in the future is counted; an infinite one (its end event never fires) is
+ *   not.
  *
  * Cross-origin script requests (a CDN, an analytics tag) are the documented
  * fidelity limit of a network-less sandbox, not a divergence: they are not counted.
@@ -459,6 +471,33 @@ async function measurementDivergence(obj: Page, audit: VerificationAudit): Promi
   );
   if (pending > 0) {
     return 'the page still has a scheduled callback or an interval that has not fired at the read-back, so a deferred mutation may not have landed';
+  }
+  // SR30-M2: an animation or transition still running at the read-back is unlanded
+  // work — its end event (and any mutation deferred through it) has not fired. A
+  // finite animation ending in the future counts; an infinite one never ends, so
+  // its end event never fires and it is not counted.
+  const runningAnimations = await obj.evaluate(() => {
+    try {
+      const now = Number(document.timeline && document.timeline.currentTime) || 0;
+      const anims = typeof document.getAnimations === 'function' ? document.getAnimations() : [];
+      return anims.filter((anim: any) => {
+        if (anim.playState !== 'running') return false;
+        // `endTime` is a CSS number-ish (a number, a numeric string, or Infinity);
+        // `Number(...)` normalises it, and a non-finite result (an infinite
+        // animation, or a non-numeric value) is not counted.
+        const end = Number(
+          anim.effect && typeof anim.effect.getComputedTiming === 'function'
+            ? anim.effect.getComputedTiming().endTime
+            : NaN
+        );
+        return Number.isFinite(end) && end > now;
+      }).length;
+    } catch {
+      return 0;
+    }
+  });
+  if (runningAnimations > 0) {
+    return 'the page still has an animation or transition running at the read-back, so an event-driven mutation may not have landed';
   }
   return null;
 }
@@ -531,6 +570,13 @@ export async function verifyRuntimeSurvival(
         waitUntil: 'domcontentloaded',
       });
     }
+    // SR30-M1: install the pending-callback proxy on the synthetic path too, so a
+    // deferred mutation (a `setTimeout` / unfired `setInterval` past the settle)
+    // is unlanded work and the check fails closed instead of reporting `survived`.
+    // The page carries no scripts of its own (the remediation fragment), so the
+    // proxy is installed here — before the collection's scripts are injected — and
+    // every script the check injects runs against the wrapped timers.
+    await page.evaluate(pendingCallbackProxy);
 
     // Identify the patched element and snapshot the fix's effect before any
     // script runs. The id names it when the original carries one; otherwise the
@@ -611,10 +657,13 @@ export async function verifyRuntimeSurvival(
       }
     }
 
-    // Settle: let the load event, pending promises and timers drain so an
-    // asynchronous mutation lands before the element is read back. Bounded — a
-    // script that schedules a mutation beyond this window is the static
-    // predictor's fail-closed residual, not this gate's.
+    // Settle: wait out the settle window so an asynchronous mutation lands before
+    // the element is read back. Bounded — a script that schedules a mutation
+    // beyond this window is unlanded work the pending-callback proxy (SR30-M1)
+    // fails closed on, and the static predictor is the fail-closed residual for
+    // the rest. The window's own timer *is* the finish timer — it fires and
+    // drains — so unlike a drain-plus-backstop settle it leaves nothing pending
+    // for the proxy to miscount as an unlanded mutation.
     await page.evaluate(
       (cap: number) =>
         new Promise(resolve => {
@@ -624,15 +673,6 @@ export async function verifyRuntimeSurvival(
             done = true;
             resolve(undefined);
           };
-          const drain = (rounds: number) => {
-            if (rounds <= 0) {
-              setTimeout(finish, 0);
-              return;
-            }
-            setTimeout(() => drain(rounds - 1), 0);
-          };
-          if (document.readyState === 'complete') drain(3);
-          else window.addEventListener('load', () => drain(3));
           setTimeout(finish, cap);
         }),
       settleMs

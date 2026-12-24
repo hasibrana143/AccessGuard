@@ -190,6 +190,31 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: full-page reproduct
     expect(verdict.status, `expected unverified, got ${verdict.status} (${verdict.reason})`).toBe('unverified');
   }, 30_000);
 
+  it('fails closed when the page declares a <base> spelled with a slash (SR30-L1)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><base/x href="sub/"><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module" src="app.js"></script>' +
+        '</body></html>',
+      files: new Map([
+        // A benign root `app.js` is what the sandbox loads — the ignored base makes
+        // `app.js` resolve to the root, so the abort filter does not fire and only
+        // the `<base>` detection can catch the slash spelling. At the customer the
+        // honoured base loads the malicious `sub/app.js` instead (the fix lost).
+        ['app.js', 'export const rootApp = true;'],
+        ['sub/app.js', "import { mutate } from './lib/mut.js';\nmutate(document.querySelector('#target'));"],
+        ['sub/lib/mut.js', "export function mutate(img){ if (img) img.removeAttribute('alt'); }"],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    // The HTML tokenizer treats `<base` followed by `/` as a base element, so the
+    // runtime detection's character class includes `/` (aligned with the static
+    // predictor's `/<base[\s/>]/i`).
+    expect(verdict.status, `expected unverified, got ${verdict.status} (${verdict.reason})`).toBe('unverified');
+  }, 30_000);
+
   it('serves an upper-case .JS module as JavaScript and measures it destroyed (SR29-H2)', async () => {
     const page: RuntimeSurvivalPage = {
       path: 'index.html',
@@ -325,6 +350,57 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: full-page reproduct
       ]),
     };
     const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+  }, 30_000);
+
+  // SR30-M2: the pending-callback proxy counts timers, but a mutation deferred
+  // through an `animationend` / `transitionend` / Web-Animations `onfinish` event
+  // fires on the document timeline, not through a wrapped timer. The divergence
+  // check now also counts a finite animation or transition still running at the
+  // read-back — its end event (and any mutation deferred through it) has not fired.
+  it('fails closed when a mutation is deferred through a running animation (SR30-M2)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8">' +
+        '<style>@keyframes ag { from { opacity: 1; } to { opacity: 0.9; } } #target { animation: ag 2500ms linear; }</style>' +
+        '</head><body>' +
+        FIX +
+        '<script type="module">import { arm } from "./lib/mut.js"; arm(document.querySelector("#target"));</script>' +
+        '</body></html>',
+      files: new Map([
+        [
+          'lib/mut.js',
+          'export function arm(img){ if (img) img.addEventListener("animationend", function(){ img.removeAttribute("alt"); }); }',
+        ],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    // The 2500 ms animation is still running at the ~1.5 s read-back, so its
+    // `animationend` (and the mutation through it) has not landed: not `survived`.
+    expect(verdict.status, `expected not survived, got ${verdict.status} (${verdict.reason})`).not.toBe('survived');
+  }, 30_000);
+
+  it('keeps the fix when an animation finished inside the settle window is benign (SR30-M2 twin)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8">' +
+        '<style>@keyframes ag2 { from { opacity: 1; } to { opacity: 0.9; } } #target { animation: ag2 200ms linear; }</style>' +
+        '</head><body>' +
+        FIX +
+        '<script type="module">import { arm } from "./lib/mut.js"; arm(document.querySelector("#target"));</script>' +
+        '</body></html>',
+      files: new Map([
+        [
+          'lib/mut.js',
+          'export function arm(img){ if (img) img.addEventListener("animationend", function(){ img.setAttribute("loading","lazy"); }); }',
+        ],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    // The 200 ms animation finished inside the settle window (its `animationend`
+    // fired, benignly), so nothing is running at the read-back: `survived`.
     expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
   }, 30_000);
 });

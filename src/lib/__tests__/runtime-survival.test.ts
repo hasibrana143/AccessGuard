@@ -177,4 +177,53 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: run the scripts, re
     ]);
     expect(verdict.status, `expected unverified, got ${verdict.status} (${verdict.reason})`).toBe('unverified');
   }, 30_000);
+
+  // SR30-M1: the synthetic path got fail-closed-on-abort but not the
+  // pending-callback proxy, so a deferred mutation (resolvable import, a
+  // `setTimeout`/`setInterval` past the settle) read `survived` and the planner
+  // wrote the fix. The proxy is now installed on the synthetic path too, so the
+  // deferred mutation is unlanded work and the check fails closed. The import
+  // resolves here (`mut.js` sits at the served root), so this is the deferred
+  // direction, not the abort direction.
+  it('fails closed when a synthetic-path module defers its mutation past the settle (SR30-M1)', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input('synthetic-deferred-timeout'), [
+      {
+        path: 'src/app.js',
+        content: "import { arm } from './mut.js';\narm(document.querySelector('#target'));",
+      },
+      {
+        path: 'mut.js',
+        content: 'export function arm(img){ if (img) setTimeout(function(){ img.removeAttribute("alt"); }, 2500); }',
+      },
+    ]);
+    expect(verdict.status, `expected not survived, got ${verdict.status} (${verdict.reason})`).not.toBe('survived');
+  }, 30_000);
+
+  it('fails closed when a synthetic-path module defers via an unfired interval (SR30-M1)', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input('synthetic-deferred-interval'), [
+      {
+        path: 'src/app.js',
+        content: "import { arm } from './mut.js';\narm(document.querySelector('#target'));",
+      },
+      {
+        path: 'mut.js',
+        content: 'export function arm(img){ if (img) setInterval(function(){ img.removeAttribute("alt"); }, 5000); }',
+      },
+    ]);
+    expect(verdict.status, `expected not survived, got ${verdict.status} (${verdict.reason})`).not.toBe('survived');
+  }, 30_000);
+
+  it('keeps the fix for a benign synthetic-path deferred mutation that lands inside the settle (SR30-M1 twin)', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input('synthetic-deferred-benign'), [
+      {
+        path: 'src/app.js',
+        content: "import { arm } from './mut.js';\narm(document.querySelector('#target'));",
+      },
+      {
+        path: 'mut.js',
+        content: 'export function arm(img){ if (img) setTimeout(function(){ img.setAttribute("loading","lazy"); }, 250); }',
+      },
+    ]);
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+  }, 30_000);
 });
