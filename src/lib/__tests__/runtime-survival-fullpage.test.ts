@@ -168,4 +168,125 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: full-page reproduct
     const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
     expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
   }, 30_000);
+
+  // The twenty-ninth review's four fail-opens, all one theme: when the page's
+  // script does not run in the probe (or the wrong element is read), the read-back
+  // must not report `survived`. Each is pinned harmful + a benign twin.
+
+  it('fails closed when the page declares a <base> the sandbox cannot reproduce (SR29-H1)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><base href="sub/"><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module" src="app.js"></script>' +
+        '</body></html>',
+      files: new Map([
+        ['sub/app.js', "import { mutate } from './lib/mut.js';\nmutate(document.querySelector('#target'));"],
+        ['sub/lib/mut.js', "export function mutate(img){ if (img) img.removeAttribute('alt'); }"],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected unverified, got ${verdict.status} (${verdict.reason})`).toBe('unverified');
+  }, 30_000);
+
+  it('serves an upper-case .JS module as JavaScript and measures it destroyed (SR29-H2)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module" src="./App.JS"></script>' +
+        '</body></html>',
+      files: new Map([
+        ['App.JS', "import { mutate } from './lib/mut.js';\nmutate(document.querySelector('#target'));"],
+        ['lib/mut.js', "export function mutate(img){ if (img) img.removeAttribute('alt'); }"],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
+
+  it('keeps the fix for a benign upper-case .JS module (SR29-H2 twin)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module" src="./App.JS"></script>' +
+        '</body></html>',
+      files: new Map([
+        ['App.JS', "import { tag } from './lib/tag.js';\ntag(document.querySelector('#target'));"],
+        ['lib/tag.js', "export function tag(img){ if (img) img.setAttribute('loading','lazy'); }"],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+  }, 30_000);
+
+  it('decodes a percent-encoded script name and measures it destroyed (SR29-H3)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module" src="./my app.js"></script>' +
+        '</body></html>',
+      files: new Map([
+        ['my app.js', "import { mutate } from './my lib/mut.js';\nmutate(document.querySelector('#target'));"],
+        ['my lib/mut.js', "export function mutate(img){ if (img) img.removeAttribute('alt'); }"],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected destroyed, got ${verdict.status} (${verdict.reason})`).toBe('destroyed');
+  }, 30_000);
+
+  it('keeps the fix for a benign percent-encoded script name (SR29-H3 twin)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module" src="./my app.js"></script>' +
+        '</body></html>',
+      files: new Map([
+        ['my app.js', "import { tag } from './my lib/tag.js';\ntag(document.querySelector('#target'));"],
+        ['my lib/tag.js', "export function tag(img){ if (img) img.setAttribute('loading','lazy'); }"],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+  }, 30_000);
+
+  it('fails closed when a mutation is deferred past the settle window (SR29-H4)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module">import { arm } from "./lib/mut.js"; arm(document.querySelector("#target"));</script>' +
+        '</body></html>',
+      files: new Map([
+        ['lib/mut.js', 'export function arm(img){ setTimeout(function(){ img.removeAttribute("alt"); }, 2500); }'],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected unverified, got ${verdict.status} (${verdict.reason})`).toBe('unverified');
+  }, 30_000);
+
+  it('keeps the fix when a deferred mutation lands inside the settle window and is benign (SR29-H4 twin)', async () => {
+    const page: RuntimeSurvivalPage = {
+      path: 'index.html',
+      content:
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        FIX +
+        '<script type="module">import { arm } from "./lib/mut.js"; arm(document.querySelector("#target"));</script>' +
+        '</body></html>',
+      files: new Map([
+        ['lib/mut.js', 'export function arm(img){ setTimeout(function(){ img.setAttribute("loading","lazy"); }, 200); }'],
+      ]),
+    };
+    const verdict = await verifyRuntimeSurvival(browser, input, [], 500, page);
+    expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
+  }, 30_000);
 });

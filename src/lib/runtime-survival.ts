@@ -21,6 +21,7 @@ import {
   createVerificationContext,
   targetElementId,
   targetElementTag,
+  type VerificationAudit,
 } from '@/lib/fix-verification';
 import { parseHtmlTags, decodeHtmlEntities } from '@/lib/html-attributes';
 import { visibleTextContent } from '@/lib/ast-patch';
@@ -232,15 +233,80 @@ async function verifyFullPage(
 ): Promise<RuntimeSurvivalVerdict> {
   const expected = fixEffectFromInput(input);
   const pagePath = page.path.replace(/^\/+/, '');
+
+  // SR29-H1: the sandbox's `base-uri 'none'` CSP makes Chromium ignore the page's
+  // <base href>, while the customer's browser honours it — a script the page loads
+  // through a base-relative URL resolves to a different path here than there, so
+  // it may not run in the probe although it runs at the customer, and the read-back
+  // would see an untouched fix and report `survived`. The measurement cannot
+  // faithfully reproduce a page that declares a <base>, so it fails closed.
+  if (/<base[\s>]/i.test(page.content)) {
+    return {
+      status: 'unverified',
+      reason: 'the page declares a <base>, whose URL resolution the sandbox cannot faithfully reproduce',
+      destroyedAttributes: [],
+    };
+  }
+
   const fileMap = new Map(page.files);
   // The page under test carries the module CSP so the page's own-origin module
   // imports load; the sandbox still aborts every request the map does not serve.
   fileMap.set(pagePath, buildVerificationDocument(page.content, true));
 
-  const context = await createVerificationContext(browser, fileMap);
+  // SR29-H1/H3 and SR29-M1: record the script requests the sandbox aborts. A
+  // script the page tried to load but the check could not serve did not run, so a
+  // read-back of an untouched fix is an incomplete measurement, not survival.
+  const audit: VerificationAudit = { abortedScripts: [] };
+  const context = await createVerificationContext(browser, fileMap, audit);
   try {
     const obj = await context.newPage();
     obj.setDefaultTimeout(15_000);
+    // SR29-H4: count the page's pending one-shot callbacks (setTimeout,
+    // requestAnimationFrame, requestIdleCallback). A mutation deferred past the
+    // settle window has not landed at the read-back; a pending callback is
+    // unlanded work, so before reporting `survived` the check fails closed.
+    await obj.addInitScript(() => {
+      const w = window as any;
+      w.__agPendingOneShots = 0;
+      const nativeSetTimeout = w.setTimeout;
+      w.setTimeout = function (handler: any, ...rest: any[]) {
+        w.__agPendingOneShots += 1;
+        if (typeof handler !== 'function') {
+          // A string callback cannot be wrapped; leave it pending (it is never
+          // decremented) so the measurement fails closed rather than miss a
+          // deferred mutation spelled as a string.
+          return nativeSetTimeout(handler, ...rest);
+        }
+        return nativeSetTimeout(function (this: any, ...args: any[]) {
+          w.__agPendingOneShots -= 1;
+          return handler.apply(this, args);
+        }, ...rest);
+      };
+      if (w.requestAnimationFrame) {
+        const nativeRaf = w.requestAnimationFrame;
+        w.requestAnimationFrame = function (callback: any) {
+          w.__agPendingOneShots += 1;
+          return nativeRaf.call(w, function (this: any, time: number) {
+            w.__agPendingOneShots -= 1;
+            return callback.call(this, time);
+          });
+        };
+      }
+      if (w.requestIdleCallback) {
+        const nativeRic = w.requestIdleCallback;
+        w.requestIdleCallback = function (callback: any, options?: any) {
+          w.__agPendingOneShots += 1;
+          return nativeRic.call(
+            w,
+            function (this: any, ...args: any[]) {
+              w.__agPendingOneShots -= 1;
+              return callback.apply(this, args);
+            },
+            options
+          );
+        };
+      }
+    });
     await obj.goto(VERIFICATION_BASE_URL + pagePath, { waitUntil: 'load' });
     // Wait for the script graph: network idle drains the module fetches, then a
     // bounded drain lets a deferred mutation land before the read-back (SR28-H1).
@@ -299,6 +365,17 @@ async function verifyFullPage(
       };
     }
 
+    // SR29-H1/H3/H4 and SR29-M1: before reporting survival, confirm the
+    // measurement ran the page's script graph to completion — no same-origin
+    // script was aborted (it would not have run) and no one-shot callback is
+    // still pending (a deferred mutation has not landed). A read-back of an
+    // untouched fix under either condition is an incomplete measurement, and the
+    // check fails closed instead of reporting `survived`.
+    const divergence = await measurementDivergence(obj, audit);
+    if (divergence) {
+      return { status: 'unverified', reason: divergence, destroyedAttributes: [] };
+    }
+
     if (expected.attrs.size === 0 && expected.text === null) {
       return {
         status: 'survived',
@@ -323,6 +400,41 @@ async function verifyFullPage(
   } finally {
     await context.close().catch(() => {});
   }
+}
+
+/**
+ * The reason the full-page measurement did not run the page's script graph to
+ * completion, or `null` when it did (SR29-H1/H3/H4, SR29-M1). Two conditions fail
+ * the measurement closed before a `survived` is reported:
+ *
+ * - a **same-origin script request the sandbox aborted** — the page tried to load
+ *   a script the check could not serve (a `<base>`-relative, percent-encoded or
+ *   otherwise unservable URL), so that script did not run although the customer's
+ *   browser runs it;
+ * - a **one-shot callback still pending at the read-back** — a mutation deferred
+ *   past the settle window (a `setTimeout` of any larger delay) has not landed, so
+ *   the read-back of an untouched fix is not evidence of survival.
+ *
+ * Cross-origin script requests (a CDN, an analytics tag) are the documented
+ * fidelity limit of a network-less sandbox, not a divergence: they are not counted.
+ */
+async function measurementDivergence(obj: Page, audit: VerificationAudit): Promise<string | null> {
+  const origin = new URL(VERIFICATION_BASE_URL).origin;
+  const abortedSameOrigin = audit.abortedScripts.some(url => {
+    try {
+      return new URL(url).origin === origin;
+    } catch {
+      return false;
+    }
+  });
+  if (abortedSameOrigin) {
+    return 'the page tried to load a script the sandbox could not serve, so the script graph did not run to completion';
+  }
+  const pending = await obj.evaluate(() => (window as any).__agPendingOneShots ?? 0);
+  if (pending > 0) {
+    return 'the page still has a scheduled callback pending at the read-back, so a deferred mutation may not have landed';
+  }
+  return null;
 }
 
 /**
@@ -372,9 +484,16 @@ export async function verifyRuntimeSurvival(
   // repository without module syntax keeps the classic path (setContent, every
   // route aborted) exactly as it was.
   const hasModuleSyntax = scripts.some(script => MODULE_SYNTAX.test(script.content));
+  // SR29-M1: record the script requests the sandbox aborts. A module whose import
+  // the sandbox could not serve (a subdirectory import resolving against the
+  // origin root) did not run, so a read-back of an untouched fix must fail closed
+  // (`unverified`) instead of reporting `survived` — the non-HTML residual's
+  // fail-open direction.
+  const audit: VerificationAudit = { abortedScripts: [] };
   const context = await createVerificationContext(
     browser,
-    hasModuleSyntax ? moduleFileMap(input.remediationCode, scripts) : undefined
+    hasModuleSyntax ? moduleFileMap(input.remediationCode, scripts) : undefined,
+    audit
   );
   try {
     const page = await context.newPage();
@@ -548,6 +667,15 @@ export async function verifyRuntimeSurvival(
         reason: `a repository script changed the fix's own ${what}`,
         destroyedAttributes: destroyed,
       };
+    }
+
+    // SR29-M1: before reporting survival, confirm the measurement ran the module
+    // graph to completion — a module whose import the sandbox aborted did not run,
+    // so a read-back of an untouched fix is an incomplete measurement, not
+    // survival. The non-HTML residual's fail-open direction fails closed here.
+    const divergence = await measurementDivergence(page, audit);
+    if (divergence) {
+      return { status: 'unverified', reason: divergence, destroyedAttributes: [] };
     }
 
     if (effect.size === 0 && textEffect === null) {

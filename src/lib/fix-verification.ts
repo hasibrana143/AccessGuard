@@ -98,6 +98,19 @@ export function buildVerificationDocument(remediationCode: string, moduleMode = 
 }
 
 /**
+ * The record of script requests the sandbox aborted (SR29-H1/H3, SR29-M1). A
+ * script the page tried to load but the check could not serve did **not run**, so
+ * a read-back of an untouched fix is not evidence of survival — it is an
+ * incomplete measurement. The caller filters the recorded URLs to the same
+ * origin it serves and fails closed (`unverified`) when one is found: the
+ * measurement could not run the page's script graph to completion.
+ */
+export interface VerificationAudit {
+  /** The full URLs of every script-type request the sandbox aborted. */
+  abortedScripts: string[];
+}
+
+/**
  * A browser context that untrusted markup cannot use to reach the network:
  * every HTTP request is aborted, every WebSocket is closed and service workers
  * are blocked.
@@ -110,27 +123,57 @@ export function buildVerificationDocument(remediationCode: string, moduleMode = 
  * network, so a repository script cannot exfiltrate or load a remote resource;
  * it can only read the files the check itself serves. With no `serveFiles`, the
  * context aborts every route, exactly as before.
+ *
+ * `audit` records every script-type request the sandbox aborts (SR29-H1/H3,
+ * SR29-M1): the request pathname is percent-decoded before the map lookup (a
+ * space- or non-ASCII-named script must match its raw repository-path key), and
+ * the JavaScript MIME gate is case-insensitive (an upper-case `.JS` module must
+ * be served `text/javascript`, or Chromium MIME-refuses it and it never runs).
+ * An aborted script means the page's script graph did not run to completion, so
+ * the caller fails closed rather than reading an untouched fix as `survived`.
  */
 export async function createVerificationContext(
   browser: Browser,
-  serveFiles?: Map<string, string>
+  serveFiles?: Map<string, string>,
+  audit?: VerificationAudit
 ): Promise<BrowserContext> {
   const context = await browser.newContext({ serviceWorkers: 'block' });
+  const recordAbortedScript = (url: string, resourceType: string) => {
+    if (audit && resourceType === 'script') audit.abortedScripts.push(url);
+  };
   if (serveFiles) {
     await context.route('**/*', route => {
-      const pathname = new URL(route.request().url()).pathname.replace(/^\//, '');
-      const body = serveFiles.get(pathname);
+      const requestUrl = new URL(route.request().url());
+      const rawPathname = requestUrl.pathname.replace(/^\//, '');
+      // SR29-H3: the request pathname is percent-encoded; the map is keyed by the
+      // raw repository path. Decode before the lookup so a script whose name
+      // needs encoding (a space, a non-ASCII character) matches its key. A
+      // malformed encoding leaves the raw pathname (it will not match, aborts).
+      let pathname = rawPathname;
+      try {
+        pathname = decodeURIComponent(rawPathname);
+      } catch {
+        pathname = rawPathname;
+      }
+      const body = serveFiles.get(pathname) ?? serveFiles.get(rawPathname);
       if (body !== undefined) {
         void route.fulfill({
-          contentType: /\.m?js$/.test(pathname) ? 'text/javascript' : 'text/html',
+          // SR29-H2: the MIME gate is case-insensitive — an upper-case `.JS` /
+          // `.MJS` module must be served `text/javascript`, or Chromium's strict
+          // module MIME check refuses it and it never runs.
+          contentType: /\.m?js$/i.test(pathname) ? 'text/javascript' : 'text/html',
           body,
         });
         return;
       }
+      recordAbortedScript(requestUrl.href, route.request().resourceType());
       void route.abort();
     });
   } else {
-    await context.route('**/*', route => route.abort());
+    await context.route('**/*', route => {
+      recordAbortedScript(route.request().url(), route.request().resourceType());
+      void route.abort();
+    });
   }
   // WebSocket traffic does not go through the HTTP route interception: it needs
   // its own handler, otherwise untrusted markup can open a socket to an internal

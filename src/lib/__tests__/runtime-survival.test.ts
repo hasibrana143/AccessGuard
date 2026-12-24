@@ -160,4 +160,21 @@ describe.skipIf(!browserAvailable())('verifyRuntimeSurvival: run the scripts, re
     ]);
     expect(verdict.status, `expected survived, got ${verdict.status} (${verdict.reason})`).toBe('survived');
   }, 30_000);
+
+  // SR29-M1: the non-HTML synthetic path's fail-open direction. A module whose
+  // mutation lives in a subdirectory sibling is injected at the origin root, so its
+  // relative import resolves to a path the check does not serve; the import aborts,
+  // the module never runs, and the read-back must fail closed (`unverified`) rather
+  // than report the untouched fix `survived`. The benign twin above (an import that
+  // resolves at the root) stays `survived`.
+  it('fails closed when a non-HTML module import aborts (SR29-M1)', async () => {
+    const verdict = await verifyRuntimeSurvival(browser, input('nonhtml-subdir-import'), [
+      {
+        path: 'src/app.js',
+        content: "import { mutate } from './util.js';\nmutate(document.querySelector('#target'));",
+      },
+      { path: 'src/util.js', content: "export function mutate(img){ if (img) img.removeAttribute('alt'); }" },
+    ]);
+    expect(verdict.status, `expected unverified, got ${verdict.status} (${verdict.reason})`).toBe('unverified');
+  }, 30_000);
 });
