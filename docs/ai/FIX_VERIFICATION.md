@@ -1495,3 +1495,82 @@ over-refusal is benign). The review's own measurement is the record.
 
 
 
+
+## 18. The structural fix: measure-don't-predict, and the fail-closed principle (V23, reviews 26-30)
+
+The twenty-sixth review found 19 more holes in the same four families — the fourth consecutive
+cycle where a static-prediction closure stopped at the measured spelling. The function-resolution
+family cannot be closed by enumeration: "a function obtained through X" has infinitely many X.
+The owner approved the structural answer.
+
+### 18.1 The two gates
+
+`verifyRuntimeSurvival` (`src/lib/runtime-survival.ts`) is the **second gate**. The static
+predictor (`planRepositoryFixes`) stays the fast first line. For every candidate that passes the
+first line, the planner calls the runtime check **before its file is patched**: the check runs the
+repository's own scripts and reads back the fix's own effect (the attributes and text the
+remediation establishes on the patched element). A fix that is not measured `survived` is refused —
+`destroyed` and `unverified` both refuse, so the gate fails closed. A caller that injects no runner
+(the unit tests) keeps the static prediction as the only gate; the production route always supplies
+one and fails closed when the verification browser cannot be taken.
+
+### 18.2 Full-page reproduction
+
+The synthetic-target probe (the patched element alone) could not fire every page-context shape, and
+its module path was fail-open at four edges (the twenty-eighth review: the settle race, the
+subdirectory-import resolution, the injection-form word test, the fidelity gap). The owner chose
+full-page reproduction (`.ai/FULLPAGE-DESIGN.md`, feasibility proven by a spike first): for a fix
+that lands in an HTML document the check renders the repository's **real page** — the file with the
+fix applied, produced by the same trusted AST patcher the write uses — from the in-sandbox origin,
+serves the repository files the page loads, and lets the browser run the page's own inline, classic,
+module and linked scripts the way the customer's browser does. The settle is network idle plus a
+bounded drain; the read-back is the fix's own effect. A fix outside an HTML document (a component
+or script source) has no page to render and keeps the synthetic measurement.
+
+### 18.3 The fail-closed principle
+
+The twenty-ninth review measured four fail-opens of one theme: **the read-back reports `survived`
+wherever the page's scripts do not run to completion in the probe**. The closure is one principle —
+the measurement fails closed (`unverified`) wherever it cannot prove the script graph ran:
+
+- the serving surface is corrected so the script *does* run where the customer runs it — the
+  JavaScript MIME gate is case-insensitive (`/\.m?js$/i`) and the request pathname is
+  percent-decoded before the file-map lookup;
+- a page that declares a `<base>` fails closed (the sandbox's `base-uri 'none'` makes Chromium
+  ignore it while the customer honours it, so its URL resolution cannot be reproduced; the runtime
+  detection's character class is aligned with the static predictor's `/<base[\s/>]/i`);
+- the sandbox records every script request it aborts (`VerificationAudit`), and a **same-origin**
+  abort fails the measurement closed — the script did not run;
+- unlanded work fails closed: a one-shot callback (`setTimeout` / `requestAnimationFrame` /
+  `requestIdleCallback`) still pending at the read-back, a recurring interval that has not fired
+  even once, or a finite animation/transition still running (`document.getAnimations()`) — a
+  deferred mutation has not landed, so `survived` is not provable;
+- cross-origin scripts (a CDN, an analytics tag) are the documented fidelity limit of a
+  network-less sandbox, **not** a divergence — they are not counted, and the static predictor
+  refuses every cross-origin script form, so the limit is masked, not open.
+
+The same proxy and abort filter run on **both** paths — the full page (via `addInitScript`) and the
+synthetic path (via `evaluate` before the scripts are injected) — so the principle holds on every
+path. The synthetic path's settle is the simple window timer: the window's own timer *is* the finish
+timer, so it fires and drains and leaves nothing pending for the proxy to miscount.
+
+### 18.4 Convergence
+
+The thirtieth independent review returned **READY — Critical 0, High 0**, and its three findings
+were dispositioned rather than read as clean: SR30-M1 (the synthetic path lacked the proxy — a
+deferred `setTimeout`/`setInterval` read `survived` and the planner wrote the fix), SR30-L1
+(`<base/x href>` evaded the runtime base detection), SR30-M2 (an `animationend` deferral escaped
+the timer-only proxy). Verified at convergence (`7466422`): runtime-survival 25/25 + full-page
+20/20 = **47/47**, fails-before proved on every harmful reproduction (all read `survived` on the
+pre-closure trees) with every benign twin passing before and after; the reviewer's independent gate
+suite: vitest **1647/1647** (58 files), coverage **73.52 / 65.8 / 75.01 / 76.56** (above
+55/50/58/57), build **0** (116 pages), Playwright **79/79**, lint **0**, typecheck **0**,
+`npm audit` **Critical 0 / High 0**. **The release gate is open.** Strix was not run (every
+configured provider refuses the run). Production deployment remains a hard stop (owner approval +
+Vercel credentials).
+
+The recorded residuals (`.ai/RISKS.md` rows 119-122) are the accepted over-refusals (a benign
+one-shot/interval still pending at the read-back, a benign `<base>` page, an intro animation still
+running), the non-HTML product direction (a component fix whose imports cannot be resolved from the
+origin root is refused, not measured — full component fidelity needs a build step the planner does
+not have), the masked decoy read-back, and the combined-page hypothesis. None is gate-blocking.
