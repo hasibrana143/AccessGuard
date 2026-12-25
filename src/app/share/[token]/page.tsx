@@ -80,14 +80,14 @@ export default async function SharedReportPage({ params }: { params: Promise<{ t
             </div>
           </div>
         </header>
-        <main className="max-w-3xl mx-auto px-6 py-16 text-center space-y-4">
+        <div className="max-w-3xl mx-auto px-6 py-16 text-center space-y-4">
           <Link2Off className="h-10 w-10 text-muted-foreground mx-auto" />
           <h2 className="text-xl font-bold">{t('expiredTitle')}</h2>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
             {summary?.orgName ? `${summary.orgName} ` : ''}
             {t('expiredDesc')}
           </p>
-        </main>
+        </div>
       </div>
     );
   }
@@ -124,7 +124,11 @@ export default async function SharedReportPage({ params }: { params: Promise<{ t
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-6 py-10 space-y-8">
+      {/* The root layout wraps this page in the single <main id="main-content">
+          (the skip-link target). A page-level <main> here would nest a second
+          main landmark inside it — axe `landmark-no-duplicate-main` /
+          `landmark-main-is-top-level`. This is a content wrapper, not a landmark. */}
+      <div className="max-w-3xl mx-auto px-6 py-10 space-y-8">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <Globe className="h-4 w-4 text-muted-foreground" />
@@ -223,7 +227,7 @@ export default async function SharedReportPage({ params }: { params: Promise<{ t
               : t('footerDefault')}
           </p>
         </footer>
-      </main>
+      </div>
     </div>
   );
 }

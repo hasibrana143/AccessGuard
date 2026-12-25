@@ -5,7 +5,6 @@ import { Shield, Loader2, Mail, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { Toaster } from '@/components/ui/toaster';
 import { Sidebar } from '@/components/dashboard/sidebar';
 import { DashboardHeader } from '@/components/dashboard/header';
 import { useAuth } from '@/hooks/useAuth';
@@ -119,7 +118,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         )}
         <OnboardingWizard />
         <PushNotificationCenter />
-        <div className="flex-1 p-4 sm:p-6 lg:p-8" role="main">
+        {/* The root layout already wraps every page in the single
+            <main id="main-content"> (the skip-link target). A second main
+            landmark here nested that one — axe `landmark-no-duplicate-main`,
+            `landmark-main-is-top-level`, `landmark-unique` on every dashboard
+            page. This container is layout, not a landmark. */}
+        <div className="flex-1 p-4 sm:p-6 lg:p-8">
           <PageBreadcrumbs />
           {children}
         </div>
@@ -137,7 +141,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </footer>
       </div>
       <CommandPalette />
-      <Toaster />
     </div>
   );
 }
