@@ -78,7 +78,7 @@ export function Pricing({ onGetStarted = () => {} }: { onGetStarted?: () => void
             <Sparkles className="h-3 w-3 mr-1" />
             {t('pricingBadge')}
           </Badge>
-          <h2 className="text-3xl sm:text-4xl font-bold mb-4">{t('pricingTitle')}</h2>
+          <h2 className="font-display text-3xl sm:text-4xl tracking-tight mb-4">{t('pricingTitle')}</h2>
           <p className="text-xl text-muted-foreground">{t('pricingSub')}</p>
         </div>
 
@@ -137,3 +137,4 @@ export function Pricing({ onGetStarted = () => {} }: { onGetStarted?: () => void
     </section>
   );
 }
+

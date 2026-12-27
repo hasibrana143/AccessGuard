@@ -64,7 +64,7 @@ export default function PricingPage() {
     <div className="min-h-screen bg-background py-24 px-4">
       <div className="max-w-6xl mx-auto">
         <div className="text-center mb-16">
-          <h1 className="text-4xl font-bold mb-4">{t('pricingTitle')}</h1>
+          <h1 className="font-display text-4xl tracking-tight mb-4">{t('pricingTitle')}</h1>
           <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
             {t('pricingSub')}
           </p>
@@ -86,7 +86,7 @@ export default function PricingPage() {
                 </div>
               )}
               <div className="mb-6">
-                <h2 className="text-xl font-bold mb-1">{plan.name}</h2>
+                <h2 className="font-display text-xl tracking-tight mb-1">{plan.name}</h2>
                 <p className="text-muted-foreground text-sm">{plan.desc}</p>
               </div>
               <div className="mb-6">
@@ -118,3 +118,4 @@ export default function PricingPage() {
     </div>
   );
 }
+

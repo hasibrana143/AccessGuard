@@ -19,7 +19,7 @@ export default function DashboardError({ error, reset }: { error: Error & { dige
         <div className="p-3 rounded-xl bg-destructive/10 w-fit mx-auto mb-4">
           <Shield className="h-8 w-8 text-destructive" />
         </div>
-        <h1 className="text-2xl font-bold mb-2">Something went wrong</h1>
+        <h1 className="font-display text-2xl tracking-tight mb-2">Something went wrong</h1>
         <p className="text-muted-foreground mb-2">
           An unexpected error occurred while loading this page.
         </p>
@@ -53,3 +53,4 @@ export default function DashboardError({ error, reset }: { error: Error & { dige
     </div>
   );
 }
+

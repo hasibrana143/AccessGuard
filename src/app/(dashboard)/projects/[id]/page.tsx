@@ -100,7 +100,7 @@ export default function ProjectDetailPage() {
             <ArrowLeft className="h-4 w-4 mr-2" />
             {t('backToProjects')}
           </Button>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{project.name}</h1>
+          <h1 className="font-display text-2xl sm:text-3xl tracking-tight">{project.name}</h1>
           <div className="flex items-center gap-2 text-muted-foreground">
             <Globe className="h-4 w-4 shrink-0" />
             <a

@@ -41,7 +41,7 @@ export default function LandingPage() {
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-2">
               <Shield className="h-8 w-8 text-coral" />
-              <span className="text-xl font-bold">AccessGuard</span>
+              <span className="font-display text-xl tracking-tight">AccessGuard</span>
               <Badge variant="outline" className="ml-2 border-emerald-500/20 text-emerald-500 text-xs">
                 {t('lawsuitBadge')}
               </Badge>
@@ -74,3 +74,4 @@ export default function LandingPage() {
     </div>
   );
 }
+

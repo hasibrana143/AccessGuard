@@ -19,7 +19,7 @@ export default function TermsPage() {
           Back to Home
         </Link>
 
-        <h1 className="text-4xl font-bold mb-8">Terms of Service</h1>
+        <h1 className="font-display text-4xl tracking-tight mb-8">Terms of Service</h1>
         <p className="text-muted-foreground mb-8">
           Last updated: September 1, 2026
         </p>

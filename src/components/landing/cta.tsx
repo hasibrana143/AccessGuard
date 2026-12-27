@@ -12,7 +12,7 @@ export function CTA({ onGetStarted = () => {} }: { onGetStarted?: () => void }) 
         <div className="p-4 rounded-xl bg-coral/10 w-fit mx-auto mb-6">
           <Shield aria-hidden="true" className="h-8 w-8 text-coral" />
         </div>
-        <h2 className="text-3xl sm:text-4xl font-bold mb-4">
+        <h2 className="font-display text-3xl sm:text-4xl tracking-tight mb-4">
           {t('ctaTitle')}
         </h2>
         <p className="text-xl text-muted-foreground mb-8 max-w-2xl mx-auto">
@@ -40,3 +40,4 @@ export function CTA({ onGetStarted = () => {} }: { onGetStarted?: () => void }) 
     </section>
   );
 }
+

@@ -21,7 +21,7 @@ export function HowItWorks() {
       <div className="max-w-6xl mx-auto">
         <div className="mb-12 max-w-2xl">
           <Badge variant="outline" className="border-coral/20 text-coral px-3 py-1 mb-4">{t('howBadge')}</Badge>
-          <h2 id="how-it-works-heading" className="text-3xl sm:text-4xl font-bold mb-4">
+          <h2 id="how-it-works-heading" className="font-display text-3xl sm:text-4xl tracking-tight mb-4">
             {t('howTitle')}
           </h2>
           <p className="text-xl text-muted-foreground">{t('howSub')}</p>
@@ -51,3 +51,4 @@ export function HowItWorks() {
     </section>
   );
 }
+

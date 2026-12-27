@@ -78,7 +78,7 @@ export default function AdminPage() {
       <div className="flex items-center justify-center py-24">
         <div className="text-center">
           <Shield className="h-12 w-12 mx-auto mb-3 text-muted-foreground/40" />
-          <h1 className="text-xl font-bold mb-1">{t('adminRequired')}</h1>
+          <h1 className="font-display text-xl tracking-tight mb-1">{t('adminRequired')}</h1>
           <p className="text-sm text-muted-foreground">{t('adminRequiredMsg')}</p>
         </div>
       </div>
@@ -89,7 +89,7 @@ export default function AdminPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">{t('title')}</h1>
+          <h1 className="font-display text-2xl sm:text-3xl tracking-tight">{t('title')}</h1>
           <p className="text-muted-foreground">{t('subtitle')}</p>
         </div>
         <Button variant="outline" size="sm" onClick={fetchData} disabled={loading}>

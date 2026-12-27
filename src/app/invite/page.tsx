@@ -85,7 +85,7 @@ function InviteContent() {
       <div className="w-full max-w-md">
         <div className="flex items-center gap-3 mb-8 justify-center">
           <Shield className="h-8 w-8 text-coral" />
-          <h1 className="text-xl font-bold">AccessGuard</h1>
+          <h1 className="font-display text-xl tracking-tight">AccessGuard</h1>
         </div>
 
         {loading && <p className="text-center text-sm text-muted-foreground">{t('loading')}</p>}
@@ -184,3 +184,4 @@ function InviteContent() {
     </div>
   );
 }
+

@@ -153,7 +153,7 @@ export default function ReportDetailPage() {
             <ArrowLeft className="h-4 w-4 mr-2" />
             {t('backToReports')}
           </Button>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{report.title}</h1>
+          <h1 className="font-display text-2xl sm:text-3xl tracking-tight">{report.title}</h1>
           <p className="text-muted-foreground">
             {report.projectName} • {t('timeAgo', { time: formatDistanceToNow(new Date(report.createdAt)) })}
           </p>
@@ -178,7 +178,7 @@ export default function ReportDetailPage() {
       <div className="hidden print:block print:mb-8">
         <div className="flex items-center justify-between border-b pb-4">
           <div>
-            <h1 className="text-2xl font-bold">{report.title}</h1>
+            <h1 className="font-display text-2xl sm:text-3xl tracking-tight">{report.title}</h1>
             <p className="text-gray-600">{report.projectName}</p>
           </div>
           <div className="text-right text-sm text-gray-600">

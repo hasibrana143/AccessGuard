@@ -24,7 +24,7 @@ export function FAQ() {
       <div className="max-w-4xl mx-auto">
         <div className="text-center mb-12">
           <Badge variant="outline" className="border-coral/20 text-coral px-3 py-1 mb-4">{t('faqBadge')}</Badge>
-          <h2 id="faq-heading" className="text-3xl sm:text-4xl font-bold mb-4">{t('faqTitle')}</h2>
+          <h2 id="faq-heading" className="font-display text-3xl sm:text-4xl tracking-tight mb-4">{t('faqTitle')}</h2>
         </div>
 
         <Accordion type="single" collapsible className="w-full">
@@ -43,3 +43,4 @@ export function FAQ() {
     </section>
   );
 }
+

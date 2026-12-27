@@ -141,7 +141,7 @@ export default async function SharedReportPage({ params }: { params: Promise<{ t
               {summary?.projectUrl}
             </a>
           </div>
-          <h2 className="text-2xl font-bold">{summary?.projectName || t('project')}</h2>
+          <h2 className="font-display text-2xl tracking-tight">{summary?.projectName || t('project')}</h2>
         </div>
 
         {summary && (

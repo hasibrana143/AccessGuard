@@ -111,7 +111,7 @@ export default function ViolationDetailPage() {
             {t('backToViolations')}
           </Button>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{t('title')}</h1>
+            <h1 className="font-display text-2xl sm:text-3xl tracking-tight">{t('title')}</h1>
             <Badge variant={violation.status === 'open' ? 'destructive' : 'secondary'}>
               {violation.status}
             </Badge>

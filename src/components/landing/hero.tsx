@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { motion, useInView, useMotionValue, useTransform, animate } from 'framer-motion';
 import {
-  Shield, Sparkles, Check, ArrowRight, Play, Target, AlertCircle,
+  Shield, Check, ArrowRight, Play, Target, AlertCircle,
   AlertTriangle, Activity, CheckCircle2, Loader2, RotateCcw
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -133,23 +133,18 @@ export function Hero({
             transition={{ duration: 0.6 }}
           >
             <motion.div
-              className="flex items-center gap-2 mb-6"
+              className="inline-flex items-center gap-2 mb-6 px-3 py-1.5 rounded-full border border-border bg-card text-xs text-muted-foreground"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
             >
-              <Badge variant="outline" className="border-coral/20 text-coral px-3 py-1">
-                <Sparkles aria-hidden="true" className="h-3 w-3 mr-1" />
-                {t('devFirst')}
-              </Badge>
-              <Badge variant="outline" className="border-emerald-500/20 text-emerald-500 px-3 py-1">
-                <Shield aria-hidden="true" className="h-3 w-3 mr-1" />
-                {t('wcagBadge')}
-              </Badge>
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              <span className="font-medium text-foreground">New</span>
+              <span>AI remediation is here — auto-fix violations with one click</span>
             </motion.div>
 
             <motion.h1
-              className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight mb-6 leading-tight"
+              className="font-display text-5xl sm:text-6xl lg:text-7xl tracking-tight mb-6 leading-[1.05]"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.4, duration: 0.6 }}

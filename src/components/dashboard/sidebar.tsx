@@ -45,7 +45,7 @@ export function Sidebar({ activeView, onNavigate, isMobile, onClose, user, onLog
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Shield className="h-7 w-7 text-coral" />
-            <span className="text-lg font-bold">AccessGuard</span>
+            <span className="font-display text-lg tracking-tight">AccessGuard</span>
           </div>
           {isMobile && onClose && (
             <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close menu">
@@ -127,3 +127,4 @@ export function Sidebar({ activeView, onNavigate, isMobile, onClose, user, onLog
     </div>
   );
 }
+

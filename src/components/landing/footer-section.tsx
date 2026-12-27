@@ -28,7 +28,7 @@ export function FooterSection() {
           <div className="space-y-4">
             <div className="flex items-center gap-2">
               <Shield className="h-8 w-8 text-coral" />
-              <span className="text-xl font-bold">AccessGuard</span>
+              <span className="font-display text-xl tracking-tight">AccessGuard</span>
             </div>
             <p className="text-sm text-muted-foreground">
               {t('tagline')}
@@ -78,3 +78,4 @@ export function FooterSection() {
     </footer>
   );
 }
+

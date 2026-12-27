@@ -17,7 +17,7 @@ export function Comparison() {
             <Zap className="h-3 w-3 mr-1" />
             {t('comparisonBadge')}
           </Badge>
-          <h2 className="text-3xl sm:text-4xl font-bold mb-4">
+          <h2 className="font-display text-3xl sm:text-4xl tracking-tight mb-4">
             {t('overlayVs')}
           </h2>
           <p className="text-xl text-muted-foreground max-w-3xl mx-auto">
@@ -70,3 +70,4 @@ export function Comparison() {
     </section>
   );
 }
+
