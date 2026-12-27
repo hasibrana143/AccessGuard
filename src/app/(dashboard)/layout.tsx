@@ -118,14 +118,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         )}
         <OnboardingWizard />
         <PushNotificationCenter />
-        {/* The root layout already wraps every page in the single
-            <main id="main-content"> (the skip-link target). A second main
-            landmark here nested that one — axe `landmark-no-duplicate-main`,
-            `landmark-main-is-top-level`, `landmark-unique` on every dashboard
-            page. This container is layout, not a landmark. */}
-        <div className="flex-1 p-4 sm:p-6 lg:p-8">
-          <PageBreadcrumbs />
-          {children}
+        {/* Content area — single consistent container, max-width for readability.
+            Root layout already provides the single <main id="main-content">
+            skip-link target; this div is just a layout wrapper. */}
+        <div className="flex-1 max-w-7xl mx-auto w-full p-6">
+          <div className="mb-6">
+            <PageBreadcrumbs />
+          </div>
+          <div className="flex-1">{children}</div>
         </div>
         <footer className="border-t border-border py-4 px-6">
           <div className="flex items-center justify-between text-sm text-muted-foreground">

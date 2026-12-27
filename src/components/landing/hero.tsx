@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { motion, useInView, useMotionValue, useTransform, animate } from 'framer-motion';
 import {
   Shield, Sparkles, Check, ArrowRight, Play, Target, AlertCircle,
-  AlertTriangle, Activity, Github, CheckCircle2, Loader2, RotateCcw
+  AlertTriangle, Activity, CheckCircle2, Loader2, RotateCcw
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -124,25 +124,8 @@ export function Hero({
   const sampleTrend = [42, 39, 41, 36, 34, 35, 30, 28, 29, 24, 22, Math.max(3, 19 - total)];
 
   return (
-    <section className="pt-32 pb-20 px-4 sm:px-6 lg:px-8 overflow-hidden relative">
-      {/* Animated gradient orbs */}
-      <motion.div
-        className="absolute top-20 -left-32 w-96 h-96 bg-coral/10 rounded-full blur-3xl pointer-events-none"
-        animate={{ x: [0, 30, 0], y: [0, -20, 0], scale: [1, 1.1, 1] }}
-        transition={{ duration: 8, repeat: Infinity, ease: 'easeInOut' }}
-      />
-      <motion.div
-        className="absolute bottom-0 -right-32 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"
-        animate={{ x: [0, -30, 0], y: [0, 20, 0], scale: [1, 1.15, 1] }}
-        transition={{ duration: 10, repeat: Infinity, ease: 'easeInOut' }}
-      />
-      <motion.div
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-blue-500/5 rounded-full blur-3xl pointer-events-none"
-        animate={{ rotate: [0, 360] }}
-        transition={{ duration: 30, repeat: Infinity, ease: 'linear' }}
-      />
-
-      <div className="max-w-7xl mx-auto relative z-10">
+    <section className="pt-24 pb-20 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto">
         <div className="grid lg:grid-cols-2 gap-12 items-center">
           <motion.div
             initial={{ opacity: 0, x: -20 }}
@@ -315,39 +298,8 @@ export function Hero({
                 </div>
               </div>
             </div>
-
-            {/* Floating Elements */}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.8, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ delay: 0.8, type: 'spring', stiffness: 200 }}
-              className="absolute -right-4 top-20 bg-emerald-700 text-white px-4 py-2 rounded-lg shadow-lg text-sm font-medium"
-            >
-              <Check aria-hidden="true" className="inline h-4 w-4 mr-1" />
-              {t('wcagBadge')}
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, scale: 0.8, y: -10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ delay: 1, type: 'spring', stiffness: 200 }}
-              className="absolute -left-4 bottom-40 bg-card border border-border px-4 py-3 rounded-lg shadow-lg"
-            >
-              <div className="flex items-center gap-2">
-                <Github aria-hidden="true" className="h-5 w-5" />
-                <span className="text-sm font-medium">{t('prCreated')}</span>
-                <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-emerald-500" />
-              </div>
-            </motion.div>
-
-            {/* Animated scan line */}
-            <motion.div
-              className="absolute left-0 right-0 h-0.5 bg-gradient-to-r from-transparent via-coral to-transparent"
-              initial={{ top: '0%', opacity: 0 }}
-              animate={{ top: ['0%', '100%', '0%'], opacity: [0, 0.6, 0] }}
-              transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-            />
           </motion.div>
+
         </div>
       </div>
     </section>
