@@ -173,16 +173,16 @@ export function BillingSettings() {
           <div className="grid grid-cols-2 gap-4">
             <div className="p-4 border border-border rounded-lg">
               <p className="text-sm text-muted-foreground">{t('websites')}</p>
-              <p className="text-2xl font-bold">{usage?.websitesUsed ?? subscription?.usage?.websites ?? 0} <span className="text-sm font-normal text-muted-foreground">/ {subscription?.usage?.websitesLimit === 999 ? '∞' : (subscription?.usage?.websitesLimit ?? '—')}</span></p>
+              <p className="text-2xl font-bold tabular-nums">{usage?.websitesUsed ?? subscription?.usage?.websites ?? 0} <span className="text-sm font-normal text-muted-foreground">/ {subscription?.usage?.websitesLimit === 999 ? '∞' : (subscription?.usage?.websitesLimit ?? '—')}</span></p>
             </div>
             <div className="p-4 border border-border rounded-lg">
               <p className="text-sm text-muted-foreground">{t('pagesScanned30d')}</p>
-              <p className="text-2xl font-bold">{usage?.pagesScanned?.toLocaleString() ?? subscription?.usage?.pagesScanned?.toLocaleString() ?? 0} <span className="text-sm font-normal text-muted-foreground">/ {subscription?.usage?.pagesLimit === 99999 ? '∞' : (subscription?.usage?.pagesLimit?.toLocaleString() ?? '—')}</span></p>
+              <p className="text-2xl font-bold tabular-nums">{usage?.pagesScanned?.toLocaleString() ?? subscription?.usage?.pagesScanned?.toLocaleString() ?? 0} <span className="text-sm font-normal text-muted-foreground">/ {subscription?.usage?.pagesLimit === 99999 ? '∞' : (subscription?.usage?.pagesLimit?.toLocaleString() ?? '—')}</span></p>
             </div>
           </div>
           <div className="p-4 border border-border rounded-lg">
             <p className="text-sm text-muted-foreground">{t('scansRun30d')}</p>
-            <p className="text-2xl font-bold">{usage?.scansRun ?? 0}</p>
+            <p className="text-2xl font-bold tabular-nums">{usage?.scansRun ?? 0}</p>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" disabled={billingLoading} onClick={handleCancelSubscription}>{t('cancelSubscription')}</Button>
@@ -327,3 +327,4 @@ export function BillingSettings() {
     </div>
   );
 }
+

@@ -111,7 +111,7 @@ export function RegisterForm({ onBack, onSwitchToLogin }: RegisterFormProps) {
                 <Shield className="h-8 w-8 text-coral" />
               </div>
             </div>
-            <CardTitle className="text-2xl">{t('signUp')}</CardTitle>
+            <CardTitle className="font-display text-2xl tracking-tight">{t('signUp')}</CardTitle>
             <CardDescription>{t('registerSubtitle')}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -165,3 +165,4 @@ export function RegisterForm({ onBack, onSwitchToLogin }: RegisterFormProps) {
     </div>
   );
 }
+

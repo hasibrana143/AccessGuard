@@ -90,7 +90,7 @@ export default function PricingPage() {
                 <p className="text-muted-foreground text-sm">{plan.desc}</p>
               </div>
               <div className="mb-6">
-                <span className="text-4xl font-bold">{plan.price}</span>
+                <span className="font-display text-4xl tracking-tight tabular-nums">{plan.price}</span>
                 <span className="text-muted-foreground">{plan.period}</span>
               </div>
               <Link
@@ -118,4 +118,5 @@ export default function PricingPage() {
     </div>
   );
 }
+
 

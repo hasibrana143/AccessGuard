@@ -232,7 +232,7 @@ export function Hero({
                         <stat.icon aria-hidden="true" className={`h-4 w-4 ${statColors[stat.color]}`} />
                         <span className="text-xs text-muted-foreground">{stat.label}</span>
                       </div>
-                      <div className="text-2xl font-bold"><AnimatedCounter target={parseInt(stat.value)} /></div>
+                      <div className="text-2xl font-bold tabular-nums"><AnimatedCounter target={parseInt(stat.value)} /></div>
                       <div className="text-xs text-muted-foreground mt-1">
                         {stat.trend}
                       </div>
@@ -300,3 +300,4 @@ export function Hero({
     </section>
   );
 }
+

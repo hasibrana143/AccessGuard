@@ -106,19 +106,19 @@ export function ProjectCard({ project, isScanning, onScan, onHtmlUpload, onSetti
 
         <div className="grid grid-cols-4 gap-2 text-center">
           <div className="p-2 rounded-lg bg-critical/10">
-            <div className="text-lg font-bold text-critical">{project.violations?.critical || 0}</div>
+            <div className="text-lg font-bold tabular-nums text-critical">{project.violations?.critical || 0}</div>
             <div className="text-xs text-muted-foreground">{t('crit')}</div>
           </div>
           <div className="p-2 rounded-lg bg-serious/10">
-            <div className="text-lg font-bold text-serious">{project.violations?.serious || 0}</div>
+            <div className="text-lg font-bold tabular-nums text-serious">{project.violations?.serious || 0}</div>
             <div className="text-xs text-muted-foreground">{t('ser')}</div>
           </div>
           <div className="p-2 rounded-lg bg-moderate/10">
-            <div className="text-lg font-bold text-moderate">{project.violations?.moderate || 0}</div>
+            <div className="text-lg font-bold tabular-nums text-moderate">{project.violations?.moderate || 0}</div>
             <div className="text-xs text-muted-foreground">{t('mod')}</div>
           </div>
           <div className="p-2 rounded-lg bg-minor/10">
-            <div className="text-lg font-bold text-minor">{project.violations?.minor || 0}</div>
+            <div className="text-lg font-bold tabular-nums text-minor">{project.violations?.minor || 0}</div>
             <div className="text-xs text-muted-foreground">{t('min')}</div>
           </div>
         </div>
@@ -155,3 +155,4 @@ export function ProjectCard({ project, isScanning, onScan, onHtmlUpload, onSetti
     </Card>
   );
 }
+

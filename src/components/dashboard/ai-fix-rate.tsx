@@ -26,7 +26,7 @@ export function AIFixRate({ fixRate }: AIFixRateProps) {
       </CardHeader>
       <CardContent>
         <div className="flex items-baseline gap-2 mb-3">
-          <span className="text-3xl font-bold">{percentage}%</span>
+          <span className="text-3xl font-bold tabular-nums">{percentage}%</span>
           <span className="text-sm text-muted-foreground">
             {t('ofViolations', { withFix, total })}
           </span>
@@ -47,3 +47,4 @@ export function AIFixRate({ fixRate }: AIFixRateProps) {
     </Card>
   );
 }
+

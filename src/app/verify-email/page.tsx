@@ -76,7 +76,7 @@ function VerifyEmailContent() {
                 <Shield className="h-8 w-8 text-coral" />
               </div>
             </div>
-            <CardTitle className="text-2xl">{t('title')}</CardTitle>
+            <CardTitle className="font-display text-2xl tracking-tight">{t('title')}</CardTitle>
             <CardDescription>{t('desc')}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -131,3 +131,4 @@ export default function VerifyEmailPage() {
     </Suspense>
   );
 }
+

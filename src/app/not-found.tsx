@@ -13,13 +13,13 @@ export default function NotFound() {
           <div className="mx-auto mb-4">
             <Shield className="h-12 w-12 text-coral" />
           </div>
-          <CardTitle className="text-2xl">Page Not Found</CardTitle>
+          <CardTitle className="font-display text-2xl tracking-tight">Page Not Found</CardTitle>
           <CardDescription>
             The page you're looking for doesn't exist or has been moved.
           </CardDescription>
         </CardHeader>
         <CardContent className="text-center">
-          <div className="text-6xl font-bold text-muted mb-4">404</div>
+          <div className="font-display text-6xl tracking-tight text-muted mb-4">404</div>
         </CardContent>
         <CardFooter className="flex flex-col gap-2">
           <Button
@@ -44,3 +44,5 @@ export default function NotFound() {
     </div>
   );
 }
+
+

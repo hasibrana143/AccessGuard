@@ -96,7 +96,7 @@ export function Pricing({ onGetStarted = () => {} }: { onGetStarted?: () => void
               </CardHeader>
 <CardContent className="text-center pt-4">
                 <div className="mb-6">
-                  <span className="text-4xl font-bold">{plan.price}</span>
+                  <span className="font-display text-4xl tracking-tight">{plan.price}</span>
                   {plan.period && <span className="text-muted-foreground">{plan.period}</span>}
                 </div>
                 <ul className="space-y-3 text-left">
@@ -137,4 +137,5 @@ export function Pricing({ onGetStarted = () => {} }: { onGetStarted?: () => void
     </section>
   );
 }
+
 

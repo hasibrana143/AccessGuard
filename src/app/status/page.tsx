@@ -65,7 +65,7 @@ export default async function StatusPage() {
                 allUp ? 'bg-emerald-500' : 'bg-red-500'
               } animate-pulse`}
             />
-            <h1 className="text-xl font-bold text-primary">
+            <h1 className="font-display tracking-tight text-xl text-primary">
               {allUp ? t('allOperational') : t('partialOutage')}
             </h1>
           </div>
@@ -105,3 +105,4 @@ export default async function StatusPage() {
     </div>
   );
 }
+

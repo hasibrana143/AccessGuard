@@ -64,7 +64,7 @@ export default function ForgotPasswordPage() {
                 <Shield className="h-8 w-8 text-coral" />
               </div>
             </div>
-            <CardTitle className="text-2xl">{t('forgotTitle')}</CardTitle>
+            <CardTitle className="font-display text-2xl tracking-tight">{t('forgotTitle')}</CardTitle>
             <CardDescription>{t('forgotSubtitle')}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -120,3 +120,4 @@ export default function ForgotPasswordPage() {
     </div>
   );
 }
+

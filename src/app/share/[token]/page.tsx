@@ -75,14 +75,14 @@ export default async function SharedReportPage({ params }: { params: Promise<{ t
           <div className="max-w-3xl mx-auto px-6 py-6 flex items-center gap-3">
             <Shield className="h-7 w-7 text-coral" />
             <div>
-              <h1 className="text-lg font-bold leading-tight">{t('title')}</h1>
+              <h1 className="font-display tracking-tight text-lg leading-tight">{t('title')}</h1>
               <p className="text-xs text-muted-foreground">{t('shareLinkLabel')}</p>
             </div>
           </div>
         </header>
         <div className="max-w-3xl mx-auto px-6 py-16 text-center space-y-4">
           <Link2Off className="h-10 w-10 text-muted-foreground mx-auto" />
-          <h2 className="text-xl font-bold">{t('expiredTitle')}</h2>
+          <h2 className="font-display tracking-tight text-xl">{t('expiredTitle')}</h2>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
             {summary?.orgName ? `${summary.orgName} ` : ''}
             {t('expiredDesc')}
@@ -102,7 +102,7 @@ export default async function SharedReportPage({ params }: { params: Promise<{ t
             <Shield className="h-7 w-7 text-coral" />
           )}
           <div>
-            <h1 className="text-lg font-bold leading-tight">
+            <h1 className="font-display tracking-tight text-lg leading-tight">
               {whiteLabel ? t('orgTitle', { org: orgBrandName || t('organization') }) : t('title')}
             </h1>
             <p className="text-xs text-muted-foreground">{t('generatedBy', { org: summary?.orgName || orgBrandName || 'AccessGuard' })}</p>

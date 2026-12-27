@@ -139,7 +139,7 @@ export default function OnboardingWizard() {
               <div className={`p-4 rounded-full mb-4 ${colorClasses[current.color]}`}>
                 <current.icon className="h-8 w-8" />
               </div>
-              <h2 className="text-xl font-bold mb-2">{current.title}</h2>
+              <h2 className="font-display tracking-tight text-xl mb-2">{current.title}</h2>
               <p className="text-muted-foreground max-w-sm">{current.description}</p>
             </motion.div>
           ) : (
@@ -157,7 +157,7 @@ export default function OnboardingWizard() {
                   <LayoutDashboard className="h-6 w-6 text-coral" />
                 </div>
                 <div>
-                  <h2 className="text-xl font-bold">{t('quickTour')}</h2>
+                  <h2 className="font-display tracking-tight text-xl">{t('quickTour')}</h2>
                   <p className="text-sm text-muted-foreground">{t('quickTourSub')}</p>
                 </div>
               </div>
@@ -202,3 +202,4 @@ export default function OnboardingWizard() {
     </div>
   );
 }
+

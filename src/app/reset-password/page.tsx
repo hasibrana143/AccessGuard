@@ -95,7 +95,7 @@ function ResetPasswordContent() {
                 <Shield className="h-8 w-8 text-coral" />
               </div>
             </div>
-            <CardTitle className="text-2xl">{t('resetTitle')}</CardTitle>
+            <CardTitle className="font-display text-2xl tracking-tight">{t('resetTitle')}</CardTitle>
             <CardDescription>{t('resetSubtitle')}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -176,3 +176,4 @@ export default function ResetPasswordPage() {
     </Suspense>
   );
 }
+

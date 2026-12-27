@@ -64,7 +64,7 @@ export function AdminOverview({ health, usage, orgs }: AdminOverviewProps) {
               { label: t('auditEvents'), value: usage.auditLogs },
             ].map((s) => (
               <div key={s.label} className="p-3 rounded-lg bg-muted/50">
-                <p className="text-2xl font-bold">{s.value ?? '—'}</p>
+                <p className="text-2xl font-bold tabular-nums">{s.value ?? '—'}</p>
                 <p className="text-xs text-muted-foreground">{s.label}</p>
               </div>
             ))}
@@ -95,3 +95,4 @@ export function AdminOverview({ health, usage, orgs }: AdminOverviewProps) {
     </div>
   );
 }
+

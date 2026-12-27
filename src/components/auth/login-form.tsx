@@ -105,7 +105,7 @@ export function LoginForm({ onBack, onSwitchToRegister }: LoginFormProps) {
                 <Shield className="h-8 w-8 text-coral" />
               </div>
             </div>
-            <h1 className="font-semibold leading-none tracking-tight text-2xl">{t('loginTitle')}</h1>
+            <h1 className="font-display tracking-tight text-2xl">{t('loginTitle')}</h1>
             <CardDescription>{t('loginSubtitle')}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -185,3 +185,4 @@ export function LoginForm({ onBack, onSwitchToRegister }: LoginFormProps) {
     </div>
   );
 }
+

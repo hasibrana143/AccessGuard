@@ -27,7 +27,7 @@ export function DashboardNotFound({
           <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent className="text-center">
-          <div className="text-6xl font-bold text-muted-foreground/30 mb-4">404</div>
+          <div className="font-display text-6xl tracking-tight text-muted-foreground/30 mb-4">404</div>
         </CardContent>
         <CardFooter className="flex flex-col gap-2">
           <Button
@@ -49,3 +49,4 @@ export function DashboardNotFound({
     </div>
   );
 }
+

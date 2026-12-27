@@ -32,7 +32,7 @@ export function Comparison() {
               <div className="w-16 h-16 rounded-full bg-red-500/10 flex items-center justify-center mx-auto mb-4">
                 <XCircle aria-hidden="true" className="h-8 w-8 text-red-500" />
               </div>
-              <CardTitle className="text-2xl text-red-500">{t('overlayWidgets')}</CardTitle>
+              <CardTitle className="font-display text-2xl tracking-tight text-red-500">{t('overlayWidgets')}</CardTitle>
             </CardHeader>
             <CardContent className="pt-6">
               <ul className="space-y-3">
@@ -52,7 +52,7 @@ export function Comparison() {
               <div className="w-16 h-16 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-4">
                 <CheckCircle2 aria-hidden="true" className="h-8 w-8 text-emerald-500" />
               </div>
-              <CardTitle className="text-2xl text-emerald-500">{t('brandName')}</CardTitle>
+              <CardTitle className="font-display text-2xl tracking-tight text-emerald-500">{t('brandName')}</CardTitle>
             </CardHeader>
             <CardContent className="pt-6">
               <ul className="space-y-3">
@@ -70,4 +70,5 @@ export function Comparison() {
     </section>
   );
 }
+
 

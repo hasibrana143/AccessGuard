@@ -27,7 +27,7 @@ export function StatsGrid({ avgRiskScore, stats, projectsCount, previousWeekTota
           <div className="flex items-start justify-between">
             <div>
               <p className="text-sm text-muted-foreground">{t('avgRiskScore')}</p>
-              <p className={`text-3xl font-bold mt-1 ${getRiskColor(avgRiskScore)}`}>
+              <p className={`text-3xl font-bold tabular-nums mt-1 ${getRiskColor(avgRiskScore)}`}>
                 {avgRiskScore}<span className="text-lg text-muted-foreground">/100</span>
               </p>
               <Badge variant="outline" className={`mt-2 ${getRiskColor(avgRiskScore)}`}>
@@ -46,7 +46,7 @@ export function StatsGrid({ avgRiskScore, stats, projectsCount, previousWeekTota
           <div className="flex items-start justify-between">
             <div>
               <p className="text-sm text-muted-foreground">{t('openViolations')}</p>
-              <p className="text-3xl font-bold mt-1">{stats.total}</p>
+              <p className="text-3xl font-bold tabular-nums mt-1">{stats.total}</p>
               {delta !== null && delta !== 0 && (
                 <div className={`flex items-center gap-1 mt-2 text-xs ${delta < 0 ? 'text-emerald' : 'text-muted-foreground'}`}>
                   <TrendingDown className={`h-3 w-3 ${delta > 0 ? 'rotate-180' : ''}`} />
@@ -66,7 +66,7 @@ export function StatsGrid({ avgRiskScore, stats, projectsCount, previousWeekTota
           <div className="flex items-start justify-between">
             <div>
               <p className="text-sm text-muted-foreground">{t('criticalIssues')}</p>
-              <p className="text-3xl font-bold mt-1 text-critical">{stats.critical}</p>
+              <p className="text-3xl font-bold tabular-nums mt-1 text-critical">{stats.critical}</p>
               <div className="flex items-center gap-1 mt-2 text-xs text-muted-foreground">
                 <AlertCircle className="h-3 w-3" />
                 <span>{t('requiresAttention')}</span>
@@ -84,7 +84,7 @@ export function StatsGrid({ avgRiskScore, stats, projectsCount, previousWeekTota
           <div className="flex items-start justify-between">
             <div>
               <p className="text-sm text-muted-foreground">{t('projects')}</p>
-              <p className="text-3xl font-bold mt-1">{projectsCount}</p>
+              <p className="text-3xl font-bold tabular-nums mt-1">{projectsCount}</p>
               <div className="flex items-center gap-1 mt-2 text-xs text-muted-foreground">
                 <Globe className="h-3 w-3" />
                 <span>{t('activeMonitoring')}</span>
@@ -99,3 +99,5 @@ export function StatsGrid({ avgRiskScore, stats, projectsCount, previousWeekTota
     </div>
   );
 }
+
+
